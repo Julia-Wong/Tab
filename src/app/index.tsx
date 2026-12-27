@@ -20,6 +20,7 @@ export default function App() {
     needsProfile,
     schemaError,
     friends,
+    groups,
     incomingFriendRequests,
     outgoingFriendRequests,
     transactions,
@@ -32,6 +33,10 @@ export default function App() {
     handleDeclinePending,
     handleAcceptFriendRequest,
     handleDeclineFriendRequest,
+    handleCreateGroup,
+    handleDeleteGroup,
+    handleLeaveGroup,
+    handleSettleGroupTransfer,
     handleMarkNotificationsRead,
     handleLoginSuccess,
     handleLogout,
@@ -53,7 +58,6 @@ export default function App() {
       setHistoryFriend(null);
     }
     setActiveTab(tab);
-    // Sync latest friend requests & transactions whenever switching tabs
     handleRefreshData();
   };
 
@@ -135,6 +139,7 @@ export default function App() {
             onNavigate={navigateToTab}
             user={user}
             friends={friendSummaries}
+            groups={groups}
             incomingFriendRequests={incomingFriendRequests}
             outgoingFriendRequests={outgoingFriendRequests}
             schemaError={schemaError}
@@ -143,6 +148,10 @@ export default function App() {
             onFriendsUpdated={handleRefreshData}
             onAcceptFriendRequest={handleAcceptFriendRequest}
             onDeclineFriendRequest={handleDeclineFriendRequest}
+            onCreateGroup={handleCreateGroup}
+            onDeleteGroup={handleDeleteGroup}
+            onLeaveGroup={handleLeaveGroup}
+            onSettleGroupTransfer={handleSettleGroupTransfer}
           />
         );
       case 'Profile':

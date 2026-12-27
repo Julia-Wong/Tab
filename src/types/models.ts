@@ -67,3 +67,32 @@ export interface NotificationItem {
   time: string;
   unread: boolean;
 }
+
+export interface GroupMember {
+  id: string;
+  name: string;
+  email: string;
+  code: string;
+  initials: string;
+  color: string;
+  netBalance: number;
+}
+
+export interface OptimizedTransfer {
+  id: string;
+  fromUser: GroupMember;
+  toUser: GroupMember;
+  amount: number;
+}
+
+export interface GroupSummary {
+  id: string;
+  name: string;
+  createdBy: string;
+  createdAt?: string;
+  members: GroupMember[];
+  optimizedTransfers: OptimizedTransfer[];
+  originalTransferCount: number;
+  transfersSaved: number;
+  isAllSettled: boolean;
+}

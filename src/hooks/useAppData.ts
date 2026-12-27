@@ -3,16 +3,23 @@ import { Alert } from 'react-native';
 import {
   acceptFriendRequest,
   confirmTransactionById,
+  createFriendGroup,
+  createSettlementTransaction,
   declineOrCancelFriendRequest,
+  deleteFriendGroup,
   deleteTransactionById,
   ensureAndFetchUserProfile,
   fetchUserAppData,
+  fetchUserGroupsData,
+  leaveFriendGroup,
 } from '../services/api';
 import { supabase } from '../services/supabase';
 import {
   FriendRequestItem,
   FriendSummary,
+  GroupSummary,
   NotificationItem,
+  OptimizedTransfer,
   TransactionItem,
   UserProfile,
 } from '../types/models';
@@ -33,6 +40,7 @@ export function useAppData() {
   const isInSignupFlowRef = useRef(false);
 
   const [friends, setFriends] = useState<FriendSummary[]>([]);
+  const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [incomingFriendRequests, setIncomingFriendRequests] = useState<FriendRequestItem[]>([]);
   const [outgoingFriendRequests, setOutgoingFriendRequests] = useState<FriendRequestItem[]>([]);
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
@@ -44,15 +52,20 @@ export function useAppData() {
   const loadAppData = useCallback(
     async (userId: string) => {
       if (!userId) return;
-      const result = await fetchUserAppData(userId, readNotificationIds);
-      setTransactions(result.formattedTransactions);
-      setPendingRequests(result.pendingRequests);
-      setFriendSummaries(result.friendSummaries);
-      setFriends(result.friendSummaries);
-      setIncomingFriendRequests(result.incomingFriendRequests);
-      setOutgoingFriendRequests(result.outgoingFriendRequests);
-      setNotifications(result.liveNotifications);
-      setSchemaError(result.schemaError);
+      const [appResult, groupResult] = await Promise.all([
+        fetchUserAppData(userId, readNotificationIds),
+        fetchUserGroupsData(userId),
+      ]);
+
+      setTransactions(appResult.formattedTransactions);
+      setPendingRequests(appResult.pendingRequests);
+      setFriendSummaries(appResult.friendSummaries);
+      setFriends(appResult.friendSummaries);
+      setIncomingFriendRequests(appResult.incomingFriendRequests);
+      setOutgoingFriendRequests(appResult.outgoingFriendRequests);
+      setNotifications(appResult.liveNotifications);
+      setGroups(groupResult.groups);
+      setSchemaError(appResult.schemaError || groupResult.groupsSchemaError);
     },
     [readNotificationIds]
   );
@@ -114,6 +127,7 @@ export function useAppData() {
         setUser({ id: '', name: '', email: '', friend_code: '' });
         setTransactions([]);
         setFriends([]);
+        setGroups([]);
         setFriendSummaries([]);
         setIncomingFriendRequests([]);
         setOutgoingFriendRequests([]);
@@ -180,6 +194,66 @@ export function useAppData() {
     await handleRefreshData();
   };
 
+  const handleCreateGroup = async (name: string, memberFriendIds: string[]) => {
+    if (!user.id) return false;
+    const { error } = await createFriendGroup({
+      name,
+      creatorId: user.id,
+      memberFriendIds,
+    });
+
+    if (error) {
+      Alert.alert('Could Not Create Group', error.message);
+      return false;
+    }
+
+    Alert.alert('Group Created!', `"${name.trim()}" is ready for optimized settle-ups.`);
+    await handleRefreshData();
+    return true;
+  };
+
+  const handleDeleteGroup = async (groupId: string) => {
+    const { error } = await deleteFriendGroup(groupId);
+    if (error) {
+      Alert.alert('Error', 'Could not delete group: ' + error.message);
+      return false;
+    }
+    await handleRefreshData();
+    return true;
+  };
+
+  const handleLeaveGroup = async (groupId: string) => {
+    if (!user.id) return false;
+    const { error } = await leaveFriendGroup(groupId, user.id);
+    if (error) {
+      Alert.alert('Error', 'Could not leave group: ' + error.message);
+      return false;
+    }
+    await handleRefreshData();
+    return true;
+  };
+
+  const handleSettleGroupTransfer = async (groupName: string, transfer: OptimizedTransfer) => {
+    const { error } = await createSettlementTransaction({
+      payerId: transfer.fromUser.id,
+      payeeId: transfer.toUser.id,
+      amount: transfer.amount,
+      description: `Group Settle Up (${groupName}) 🎉`,
+    });
+
+    if (error) {
+      Alert.alert('Error Settling Up', error.message);
+      return false;
+    }
+
+    Alert.alert(
+      'Transfer Recorded!',
+      `Recorded $${transfer.amount.toFixed(2)} from ${transfer.fromUser.name} to ${transfer.toUser.name}.`
+    );
+    await handleRefreshData();
+    return true;
+  };
+
   const handleMarkNotificationsRead = (updated: NotificationItem[]) => {
     setNotifications(updated);
     const readIds = updated.filter((n) => !n.unread).map((n) => n.id);
@@ -202,6 +276,7 @@ export function useAppData() {
     setUser({ id: '', name: '', email: '', friend_code: '' });
     setTransactions([]);
     setFriends([]);
+    setGroups([]);
     setFriendSummaries([]);
     setIncomingFriendRequests([]);
     setOutgoingFriendRequests([]);
@@ -220,6 +295,7 @@ export function useAppData() {
     needsProfile,
     schemaError,
     friends,
+    groups,
     incomingFriendRequests,
     outgoingFriendRequests,
     transactions,
@@ -232,6 +308,10 @@ export function useAppData() {
     handleDeclinePending,
     handleAcceptFriendRequest,
     handleDeclineFriendRequest,
+    handleCreateGroup,
+    handleDeleteGroup,
+    handleLeaveGroup,
+    handleSettleGroupTransfer,
     handleMarkNotificationsRead,
     handleLoginSuccess,
     handleLogout,

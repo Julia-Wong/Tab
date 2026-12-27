@@ -1,4 +1,5 @@
-import { FriendRequestItem, UserProfile } from '../types/models';
+import { FriendRequestItem, GroupSummary, UserProfile } from '../types/models';
+import { optimizeGroupDebts } from '../utils/debtOptimizer';
 import {
   buildTransactionsAndSummaries,
   formatFriendCodeDisplay,
@@ -8,38 +9,30 @@ import {
 } from '../utils/formatters';
 import { supabase } from './supabase';
 
-export const FRIENDSHIPS_SETUP_SQL = `create table if not exists public.friendships (
+export const SECURE_RLS_AND_GROUPS_SQL = `-- Run in Supabase Dashboard -> SQL Editor -> New Query
+-- Enables strict RLS on all tables and creates groups + group_members
+create table if not exists public.groups (
   id uuid default gen_random_uuid() primary key,
-  user_id uuid not null references public.users(id) on delete cascade,
-  friend_id uuid not null references public.users(id) on delete cascade,
-  status text not null default 'pending',
-  created_at timestamptz default now(),
-  unique(user_id, friend_id)
+  name text not null,
+  created_by uuid not null references public.users(id) on delete cascade,
+  created_at timestamptz default now()
 );
-
-alter table public.friendships
-  add column if not exists status text not null default 'pending';
-
-alter table public.users disable row level security;
-alter table public.friendships disable row level security;
-alter table public.transactions disable row level security;
-
-grant usage on schema public to anon, authenticated;
-grant all on table public.users to anon, authenticated;
-grant all on table public.friendships to anon, authenticated;
-grant all on table public.transactions to anon, authenticated;
-
+create table if not exists public.group_members (
+  id uuid default gen_random_uuid() primary key,
+  group_id uuid not null references public.groups(id) on delete cascade,
+  user_id uuid not null references public.users(id) on delete cascade,
+  joined_at timestamptz default now(),
+  unique(group_id, user_id)
+);
 notify pgrst, 'reload schema';`;
 
-const isMissingFriendshipsTableError = (errorMessage?: string): boolean => {
+const isMissingSchemaError = (errorMessage?: string): boolean => {
   if (!errorMessage) return false;
   const lower = errorMessage.toLowerCase();
   return (
-    (lower.includes('friendships') &&
-      (lower.includes('schema cache') ||
-        lower.includes('does not exist') ||
-        lower.includes('could not find'))) ||
-    (lower.includes('column') && lower.includes('status'))
+    lower.includes('schema cache') ||
+    lower.includes('does not exist') ||
+    lower.includes('could not find')
   );
 };
 
@@ -117,7 +110,7 @@ export const fetchUserAppData = async (userId: string, readNotificationIds: stri
   let schemaError: string | null = null;
   if (friendsErr) {
     console.log('Error loading friendships:', friendsErr.message);
-    if (isMissingFriendshipsTableError(friendsErr.message)) {
+    if (isMissingSchemaError(friendsErr.message)) {
       schemaError = friendsErr.message;
     }
   }
@@ -248,6 +241,182 @@ export const fetchUserAppData = async (userId: string, readNotificationIds: stri
   };
 };
 
+export const fetchUserGroupsData = async (
+  userId: string
+): Promise<{ groups: GroupSummary[]; groupsSchemaError: string | null }> => {
+  const { data: groupRows, error: groupsErr } = await supabase
+    .from('groups')
+    .select('id, name, created_by, created_at')
+    .order('created_at', { ascending: false });
+
+  if (groupsErr) {
+    console.log('Error loading groups:', groupsErr.message);
+    return {
+      groups: [],
+      groupsSchemaError: isMissingSchemaError(groupsErr.message) ? groupsErr.message : null,
+    };
+  }
+
+  if (!groupRows || groupRows.length === 0) {
+    return { groups: [], groupsSchemaError: null };
+  }
+
+  const groupIds = groupRows.map((g: any) => g.id);
+
+  const { data: memberRows, error: membersErr } = await supabase
+    .from('group_members')
+    .select('group_id, user_id')
+    .in('group_id', groupIds);
+
+  if (membersErr) {
+    console.log('Error loading group members:', membersErr.message);
+    return { groups: [], groupsSchemaError: null };
+  }
+
+  const allMemberIdSet = new Set<string>([userId]);
+  const memberIdsByGroup: Record<string, string[]> = {};
+
+  groupIds.forEach((gid: string) => {
+    memberIdsByGroup[gid] = [];
+  });
+
+  (memberRows || []).forEach((row: any) => {
+    if (!memberIdsByGroup[row.group_id]) memberIdsByGroup[row.group_id] = [];
+    if (!memberIdsByGroup[row.group_id].includes(row.user_id)) {
+      memberIdsByGroup[row.group_id].push(row.user_id);
+    }
+    allMemberIdSet.add(row.user_id);
+  });
+
+  const allMemberIds = Array.from(allMemberIdSet);
+
+  // Fetch member profiles (permitted by RLS can_view_user_profile because they share a group)
+  const { data: memberProfiles } = await supabase
+    .from('users')
+    .select('id, name, email, friend_code')
+    .in('id', allMemberIds);
+
+  const profileMap: Record<string, any> = {};
+  (memberProfiles || []).forEach((u: any) => {
+    const displayCode = formatFriendCodeDisplay(u.friend_code) || deriveCodeFromId(u.id);
+    profileMap[u.id] = {
+      id: u.id,
+      name: u.name || 'User',
+      email: u.email || '',
+      code: displayCode,
+      initials: getInitials(u.name || 'User'),
+      color: getAvatarColor(u.id || u.name),
+    };
+  });
+
+  // Fetch all transactions strictly between members of the user's groups
+  // (permitted by RLS transactions_select_own_or_group)
+  const { data: groupTxRows } = await supabase
+    .from('transactions')
+    .select('id, payer_id, payee_id, amount, description, status')
+    .in('payer_id', allMemberIds)
+    .in('payee_id', allMemberIds);
+
+  const allGroupTxs = groupTxRows || [];
+
+  const summaries: GroupSummary[] = groupRows.map((g: any) => {
+    const mIds = memberIdsByGroup[g.id] || [];
+    const mIdSet = new Set(mIds);
+
+    const members = mIds.map((uid) => {
+      return (
+        profileMap[uid] || {
+          id: uid,
+          name: 'User',
+          email: '',
+          code: '',
+          initials: '??',
+          color: '#6b4eff',
+        }
+      );
+    });
+
+    // Strictly filter transactions where BOTH participants are in THIS specific group
+    const scopedTxs = allGroupTxs.filter(
+      (tx: any) => mIdSet.has(tx.payer_id) && mIdSet.has(tx.payee_id)
+    );
+
+    const optimization = optimizeGroupDebts(members, scopedTxs);
+
+    return {
+      id: g.id,
+      name: g.name,
+      createdBy: g.created_by,
+      createdAt: g.created_at,
+      members: optimization.membersWithBalances,
+      optimizedTransfers: optimization.optimizedTransfers,
+      originalTransferCount: optimization.originalTransferCount,
+      transfersSaved: optimization.transfersSaved,
+      isAllSettled: optimization.isAllSettled,
+    };
+  });
+
+  return { groups: summaries, groupsSchemaError: null };
+};
+
+export const createFriendGroup = async (params: {
+  name: string;
+  creatorId: string;
+  memberFriendIds: string[];
+}) => {
+  const trimmedName = params.name.trim();
+  if (!trimmedName) {
+    return { error: { message: 'Please enter a group name.' } };
+  }
+
+  const uniqueMemberIds = Array.from(
+    new Set([params.creatorId, ...params.memberFriendIds.filter(Boolean)])
+  );
+
+  if (uniqueMemberIds.length < 2) {
+    return { error: { message: 'Please select at least 1 accepted friend for the group.' } };
+  }
+
+  // 1. Insert the group (RLS checks auth.uid() = created_by)
+  const { data: createdGroup, error: groupErr } = await supabase
+    .from('groups')
+    .insert([{ name: trimmedName, created_by: params.creatorId }])
+    .select('id, name, created_by, created_at')
+    .single();
+
+  if (groupErr || !createdGroup) {
+    return { error: groupErr || { message: 'Could not create group.' } };
+  }
+
+  // 2. Insert all members (RLS checks creator & accepted friendship for each member)
+  const rowsToInsert = uniqueMemberIds.map((uid) => ({
+    group_id: createdGroup.id,
+    user_id: uid,
+  }));
+
+  const { error: membersErr } = await supabase.from('group_members').insert(rowsToInsert);
+
+  if (membersErr) {
+    // Rollback group if member insertion failed
+    await supabase.from('groups').delete().eq('id', createdGroup.id);
+    return { error: membersErr };
+  }
+
+  return { error: null, group: createdGroup };
+};
+
+export const deleteFriendGroup = async (groupId: string) => {
+  return await supabase.from('groups').delete().eq('id', groupId);
+};
+
+export const leaveFriendGroup = async (groupId: string, userId: string) => {
+  return await supabase
+    .from('group_members')
+    .delete()
+    .eq('group_id', groupId)
+    .eq('user_id', userId);
+};
+
 export const confirmTransactionById = async (txId: string) => {
   return await supabase.from('transactions').update({ status: 'confirmed' }).eq('id', txId);
 };
@@ -265,7 +434,7 @@ export const createPendingTransaction = async (params: {
   amount: number;
   description: string;
 }) => {
-  // Enforce that an ACCEPTED friendship exists between both accounts before logging any transaction
+  // Enforce that an ACCEPTED friendship exists between both accounts
   const { data: acceptedRows, error: checkErr } = await supabase
     .from('friendships')
     .select('id, status')
@@ -311,13 +480,14 @@ export const createSettlementTransaction = async (params: {
   payerId: string;
   payeeId: string;
   amount: number;
+  description?: string;
 }) => {
   return await supabase.from('transactions').insert([
     {
       payer_id: params.payerId,
       payee_id: params.payeeId,
       amount: params.amount,
-      description: 'Settled Up 🎉',
+      description: params.description || 'Settled Up 🎉',
       status: 'completed',
     },
   ]);
@@ -358,7 +528,7 @@ export const sendFriendRequestByCode = async (params: {
     };
   }
 
-  // 2. Ensure current user exists in public.users
+  // 2. Ensure own profile row exists in public.users (strict RLS: auth.uid() = id)
   const { data: myRow } = await supabase
     .from('users')
     .select('id, friend_code')
@@ -394,7 +564,6 @@ export const sendFriendRequestByCode = async (params: {
     };
   }
 
-  // Prevent adding yourself
   const myOwnCore = normalizeFriendCodeCore(
     myRow?.friend_code || params.myFriendCode || params.user?.friend_code || ''
   );
@@ -405,76 +574,27 @@ export const sendFriendRequestByCode = async (params: {
     };
   }
 
-  let matchedFriend: { id: string; name: string; email: string; friend_code: string } | null =
-    null;
-
-  // Strategy A: Try RPC function if created
+  // 3. Look up user via secure RLS-safe RPC function (prevents scraping all users)
+  const searchParam = rawSearchInput.includes('@') ? rawSearchInput.toLowerCase() : targetCore;
   const { data: rpcRows, error: rpcError } = await supabase.rpc('lookup_user_by_friend_code', {
-    search_code: targetCore,
+    search_code: searchParam,
   });
 
-  if (!rpcError && Array.isArray(rpcRows) && rpcRows.length > 0) {
-    matchedFriend = rpcRows[0];
-  }
-
-  // Strategy B: Query visible users in public.users and match by Friend Code, Email, or Name
-  if (!matchedFriend) {
-    const { data: allVisibleUsers, error: scanError } = await supabase
-      .from('users')
-      .select('id, name, email, friend_code');
-
-    if (scanError) {
-      return {
-        status: 'error' as const,
-        message: `Database query failed: ${scanError.message}`,
-      };
-    }
-
-    if (allVisibleUsers && allVisibleUsers.length > 0) {
-      for (const u of allVisibleUsers) {
-        if (!u.friend_code) {
-          const generated = deriveCodeFromId(u.id);
-          u.friend_code = generated;
-          await supabase.from('users').update({ friend_code: generated }).eq('id', u.id);
-        }
-      }
-
-      const lowerRaw = rawSearchInput.replace(/^#/, '').trim().toLowerCase();
-
-      const found = allVisibleUsers.find((u: any) => {
-        const userCodeCore = normalizeFriendCodeCore(u.friend_code);
-        const derivedCore = normalizeFriendCodeCore(deriveCodeFromId(u.id));
-        const userEmail = (u.email || '').trim().toLowerCase();
-        const userName = (u.name || '').trim().toLowerCase();
-
-        return (
-          (targetCore && userCodeCore === targetCore) ||
-          (targetCore && derivedCore === targetCore) ||
-          (lowerRaw && userEmail === lowerRaw) ||
-          (lowerRaw && userName === lowerRaw)
-        );
-      });
-
-      if (found) {
-        matchedFriend = found;
-      } else {
-        const otherUsers = allVisibleUsers.filter((u: any) => u.id !== currentUserId);
-        if (otherUsers.length === 0) {
-          return {
-            status: 'missing_table' as const,
-            message:
-              'Supabase Row Level Security (RLS) is hiding other accounts in public.users. Tap "Copy Setup SQL" and run it in your Supabase SQL Editor.',
-          };
-        }
-      }
-    } else {
+  if (rpcError) {
+    if (isMissingSchemaError(rpcError.message)) {
       return {
         status: 'missing_table' as const,
         message:
-          'Supabase returned 0 rows from public.users. Tap "Copy Setup SQL" and run it in your Supabase SQL Editor.',
+          'The secure lookup_user_by_friend_code function was not found in Supabase. Please run the RLS Setup SQL in your Supabase SQL Editor.',
       };
     }
+    return { status: 'error' as const, message: rpcError.message };
   }
+
+  const matchedFriend =
+    Array.isArray(rpcRows) && rpcRows.length > 0
+      ? (rpcRows[0] as { id: string; name: string; email: string; friend_code: string })
+      : null;
 
   if (!matchedFriend) {
     return {
@@ -490,7 +610,7 @@ export const sendFriendRequestByCode = async (params: {
     };
   }
 
-  // 3. Check existing friendship or pending request in either direction
+  // 4. Check existing friendship or pending request in either direction
   const { data: existingRows, error: checkErr } = await supabase
     .from('friendships')
     .select('id, user_id, friend_id, status')
@@ -499,11 +619,11 @@ export const sendFriendRequestByCode = async (params: {
     );
 
   if (checkErr) {
-    if (isMissingFriendshipsTableError(checkErr.message)) {
+    if (isMissingSchemaError(checkErr.message)) {
       return {
         status: 'missing_table' as const,
         message:
-          'The public.friendships table (or its status column) was not found in your Supabase schema cache.\n\nTap "Copy Setup SQL", paste it into Supabase -> SQL Editor, and click Run.',
+          'The public.friendships table was not found in Supabase. Please run the RLS Setup SQL in your Supabase SQL Editor.',
       };
     }
     return { status: 'error' as const, message: checkErr.message };
@@ -546,23 +666,21 @@ export const sendFriendRequestByCode = async (params: {
     };
   }
 
-  // 4. Insert a new PENDING friend request
-  const { error: insertError } = await supabase
-    .from('friendships')
-    .insert([
-      {
-        user_id: currentUserId,
-        friend_id: matchedFriend.id,
-        status: 'pending',
-      },
-    ]);
+  // 5. Insert a new PENDING friend request (strict RLS checks auth.uid() = user_id & status = 'pending')
+  const { error: insertError } = await supabase.from('friendships').insert([
+    {
+      user_id: currentUserId,
+      friend_id: matchedFriend.id,
+      status: 'pending',
+    },
+  ]);
 
   if (insertError) {
-    if (isMissingFriendshipsTableError(insertError.message)) {
+    if (isMissingSchemaError(insertError.message)) {
       return {
         status: 'missing_table' as const,
         message:
-          'The public.friendships table (or its status column) was not found in your Supabase schema cache.\n\nTap "Copy Setup SQL", paste it into Supabase -> SQL Editor, and click Run.',
+          'The public.friendships table was not found in Supabase. Please run the RLS Setup SQL in your Supabase SQL Editor.',
       };
     }
     return { status: 'error' as const, message: insertError.message };
