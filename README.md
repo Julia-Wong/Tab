@@ -9,10 +9,13 @@ A cross-platform expense-splitting and debt-tracking application for friends and
 ## Overview
 
 ### The Problem
-Keeping track of shared expenses with friends—such as dinners, trips, or everyday outings—quickly gets messy. Informal IOUs are easy to forget, people disagree on what has or has not been paid, and group hangouts often create tangled chains of debt (for example, Person A owes Person B $20 while Person B owes Person C $20), forcing everyone to send more bank e-transfers than necessary.
+- Keeping track of who owes what for shared expenses can quickly get confusing and messy.
+- Sending separate e-transfers after every hangout means paying e-transfer fees over and over, which adds up fast.
 
 ### The Solution
-Tab provides a shared, confirmation-based ledger for friends and groups. Every logged expense must be accepted before it affects running balances, keeping records accurate for both accounts. For multi-person hangouts, Tab lets users organize accepted friends into **Friend Groups** and runs a **greedy debt-simplification algorithm** scoped strictly to that group to calculate the fewest e-transfers required to settle everyone up. Once a group's optimized transfers are marked paid, Tab automatically reconciles the underlying 1-on-1 balances back to zero.
+- Tracks shared expenses with a clear running balance and transaction history for each friend.
+- Replaces constant back-and-forth payments with a single running tab you can add to over time and settle whenever you want.
+- Simplifies group hangouts with a greedy debt-simplification algorithm that reduces a group's balances down to the fewest e-transfers needed to settle everyone up.
 
 ---
 
