@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -25,6 +24,7 @@ import {
   GroupSummary,
   OptimizedTransfer,
 } from '../types/models';
+import { showAlert } from '../utils/alert';
 import { formatFriendCodeDisplay, normalizeFriendCodeCore } from '../utils/formatters';
 
 export default function FriendsScreen({
@@ -89,21 +89,21 @@ export default function FriendsScreen({
     if (!myFriendCode) return;
     try {
       await Clipboard.setStringAsync(myFriendCode);
-      Alert.alert('Copied!', `Copied ${myFriendCode} to clipboard.`);
+      showAlert('Copied!', `Copied ${myFriendCode} to clipboard.`);
     } catch {
-      Alert.alert('Error', 'Could not copy your friend code.');
+      showAlert('Error', 'Could not copy your friend code.');
     }
   };
 
   const handleCopySetupSql = async () => {
     try {
       await Clipboard.setStringAsync(SECURE_RLS_AND_GROUPS_SQL);
-      Alert.alert(
+      showAlert(
         'SQL Copied!',
         'Open supabase.com -> SQL Editor -> New Query, paste the SQL, and click Run.'
       );
     } catch {
-      Alert.alert('Error', 'Could not copy SQL.');
+      showAlert('Error', 'Could not copy SQL.');
     }
   };
 
@@ -123,29 +123,27 @@ export default function FriendsScreen({
       });
 
       if (result.status === 'missing_table') {
-        Alert.alert('Supabase SQL Setup Needed', result.message, [
-          { text: 'OK', style: 'cancel' },
-        ]);
+        showAlert('Supabase SQL Setup Needed', result.message);
       } else if (result.status === 'error') {
-        Alert.alert('Could Not Send Request', result.message);
+        showAlert('Could Not Send Request', result.message);
       } else if (result.status === 'not_found') {
-        Alert.alert('Account Not Found', result.message);
+        showAlert('Account Not Found', result.message);
       } else if (result.status === 'self') {
-        Alert.alert('Oops!', result.message);
+        showAlert('Oops!', result.message);
       } else if (result.status === 'already_friends') {
-        Alert.alert('Already Friends', result.message);
+        showAlert('Already Friends', result.message);
         setAddCode('');
         if (onFriendsUpdated) await onFriendsUpdated();
       } else if (result.status === 'already_sent') {
-        Alert.alert('Request Pending', result.message);
+        showAlert('Request Pending', result.message);
         setAddCode('');
         if (onFriendsUpdated) await onFriendsUpdated();
       } else if (result.status === 'auto_accepted') {
-        Alert.alert('Friend Added!', result.message);
+        showAlert('Friend Added!', result.message);
         setAddCode('');
         if (onFriendsUpdated) await onFriendsUpdated();
       } else if (result.status === 'request_sent') {
-        Alert.alert('Friend Request Sent!', result.message);
+        showAlert('Friend Request Sent!', result.message);
         setAddCode('');
         if (onFriendsUpdated) await onFriendsUpdated();
       }
@@ -184,11 +182,21 @@ export default function FriendsScreen({
         }
       >
         <View style={styles.header}>
-          <Text style={styles.title}>Friends & Groups</Text>
-          <Text style={styles.subtitle}>Connect with friends & optimize group settle-ups</Text>
+          <View style={styles.headerRow}>
+            <View>
+              <Text style={styles.title}>Friends & Groups</Text>
+              <Text style={styles.subtitle}>Connect with friends & optimize group settle-ups</Text>
+            </View>
+            <TouchableOpacity
+              style={styles.refreshBtn}
+              onPress={() => onRefresh && onRefresh()}
+              disabled={isRefreshing}
+            >
+              <Ionicons name="refresh" size={20} color="#6b4eff" />
+            </TouchableOpacity>
+          </View>
         </View>
 
-        {/* Segmented Control */}
         <View style={styles.segmentContainer}>
           <TouchableOpacity
             style={[styles.segmentBtn, segment === 'friends' && styles.segmentBtnActive]}
@@ -212,7 +220,9 @@ export default function FriendsScreen({
           <Ionicons name="search" size={20} color="#b0b0b0" style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
-            placeholder={segment === 'friends' ? 'Search your friends...' : 'Search your groups...'}
+            placeholder={
+              segment === 'friends' ? 'Search your friends...' : 'Search your groups...'
+            }
             placeholderTextColor="#b0b0b0"
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -225,7 +235,7 @@ export default function FriendsScreen({
               <Text style={styles.schemaWarningTitle}>Supabase SQL Setup Needed</Text>
               <Text style={styles.schemaWarningText}>
                 One or more database tables/functions are missing in Supabase ({schemaError}). Run
-                the RLS & Groups SQL script in your Supabase SQL Editor, then pull down to refresh.
+                the RLS & Groups SQL script in your Supabase SQL Editor, then tap Refresh.
               </Text>
               <TouchableOpacity style={styles.copySqlBtn} onPress={handleCopySetupSql}>
                 <Text style={styles.copySqlBtnText}>Copy Quick Check SQL</Text>
@@ -475,9 +485,13 @@ export default function FriendsScreen({
         group={selectedGroup}
         currentUserId={myUserId || user?.id || ''}
         onClose={() => setSelectedGroupId(null)}
-        onSettleTransfer={async (groupName: string, transfer: OptimizedTransfer) => {
-          if (!onSettleGroupTransfer) return false;
-          return await onSettleGroupTransfer(groupName, transfer);
+        onSettleTransfer={async (
+          groupId: string,
+          groupName: string,
+          transfer: OptimizedTransfer
+        ) => {
+          if (!onSettleGroupTransfer) return { ok: false, error: 'Settle handler not connected.' };
+          return await onSettleGroupTransfer(groupId, groupName, transfer);
         }}
         onDeleteGroup={async (groupId: string) => {
           if (!onDeleteGroup) return false;
@@ -495,6 +509,15 @@ export default function FriendsScreen({
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#ffffff' },
   header: { paddingHorizontal: 20, paddingTop: 60, paddingBottom: 14 },
+  headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  refreshBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#f0efff',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   title: { fontSize: 24, fontWeight: 'bold', color: '#1a1a1a', marginBottom: 4 },
   subtitle: { fontSize: 14, color: '#999' },
   segmentContainer: {

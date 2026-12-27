@@ -65,17 +65,26 @@ export default function HomeScreen({
               <Text style={styles.greeting}>Welcome back,</Text>
               <Text style={styles.name}>{firstName} 👋</Text>
             </View>
-            <TouchableOpacity
-              style={styles.notificationBtn}
-              onPress={() => onNavigate('Notifications')}
-            >
-              <Ionicons name="notifications-outline" size={24} color="white" />
-              {unreadCount > 0 ? (
-                <View style={styles.notificationBadge}>
-                  <Text style={styles.badgeText}>{unreadCount}</Text>
-                </View>
-              ) : null}
-            </TouchableOpacity>
+            <View style={styles.headerIcons}>
+              <TouchableOpacity
+                style={styles.notificationBtn}
+                onPress={() => onRefresh && onRefresh()}
+                disabled={isRefreshing}
+              >
+                <Ionicons name="refresh" size={21} color="white" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.notificationBtn}
+                onPress={() => onNavigate('Notifications')}
+              >
+                <Ionicons name="notifications-outline" size={24} color="white" />
+                {unreadCount > 0 ? (
+                  <View style={styles.notificationBadge}>
+                    <Text style={styles.badgeText}>{unreadCount}</Text>
+                  </View>
+                ) : null}
+              </TouchableOpacity>
+            </View>
           </View>
 
           <View style={styles.balanceCard}>
@@ -283,7 +292,9 @@ export default function HomeScreen({
                   </Text>
                   <Text style={styles.activitySubText}>
                     "{tx.note}" ·{' '}
-                    {tx.dbStatus === 'pending'
+                    {tx.dbStatus === 'group_settled'
+                      ? 'Settled via group'
+                      : tx.dbStatus === 'pending'
                       ? 'Pending'
                       : tx.isSettlement
                       ? 'Settled'
@@ -292,7 +303,7 @@ export default function HomeScreen({
                 </View>
                 <Text
                   style={
-                    tx.isSettlement
+                    tx.isSettlement || tx.dbStatus === 'group_settled'
                       ? styles.amountSettled
                       : tx.isPositive
                       ? styles.amountPositive
@@ -332,20 +343,21 @@ const styles = StyleSheet.create({
     marginBottom: 30,
     zIndex: 999,
   },
+  headerIcons: { flexDirection: 'row', gap: 10 },
   greeting: { color: 'rgba(255, 255, 255, 0.8)', fontSize: 16 },
   name: { color: 'white', fontSize: 28, fontWeight: 'bold', marginTop: 4 },
   notificationBtn: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: 'rgba(255, 255, 255, 0.15)',
     justifyContent: 'center',
     alignItems: 'center',
   },
   notificationBadge: {
     position: 'absolute',
-    top: 10,
-    right: 12,
+    top: 8,
+    right: 10,
     backgroundColor: '#ff4d4d',
     width: 16,
     height: 16,

@@ -1,36 +1,69 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { Platform } from 'react-native';
 
-const SUPABASE_URL = 'https://ucjevysgmtfdruqxcpay.supabase.co';
-const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVjamV2eXNnbXRmZHJ1cXhjcGF5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIwOTIzMjksImV4cCI6MjEwNzY2ODMyOX0.llltyuHQHcV0OiSPhO1kCi-MSY0VwRPCGpyy3XB5qaY';
+const SUPABASE_URL = process.env.EXPO_PUBLIC_SUPABASE_URL || '';
+const SUPABASE_ANON_KEY = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
 
-const ExpoStorage = {
-  getItem: (key: string) => {
-    if (Platform.OS === 'web' && typeof window === 'undefined') {
-      return Promise.resolve(null);
+const CrossPlatformStorage = {
+  getItem: (key: string): Promise<string | null> => {
+    if (Platform.OS === 'web') {
+      if (typeof window === 'undefined' || !window.localStorage) {
+        return Promise.resolve(null);
+      }
+      try {
+        return Promise.resolve(window.localStorage.getItem(key));
+      } catch {
+        return Promise.resolve(null);
+      }
     }
     return AsyncStorage.getItem(key);
   },
-  setItem: (key: string, value: string) => {
-    if (Platform.OS === 'web' && typeof window === 'undefined') {
+  setItem: (key: string, value: string): Promise<void> => {
+    if (Platform.OS === 'web') {
+      if (typeof window === 'undefined' || !window.localStorage) {
+        return Promise.resolve();
+      }
+      try {
+        window.localStorage.setItem(key, value);
+      } catch {
+        // Ignore storage quota / private-browsing write errors
+      }
       return Promise.resolve();
     }
     return AsyncStorage.setItem(key, value);
   },
-  removeItem: (key: string) => {
-    if (Platform.OS === 'web' && typeof window === 'undefined') {
+  removeItem: (key: string): Promise<void> => {
+    if (Platform.OS === 'web') {
+      if (typeof window === 'undefined' || !window.localStorage) {
+        return Promise.resolve();
+      }
+      try {
+        window.localStorage.removeItem(key);
+      } catch {
+        // Ignore storage errors
+      }
       return Promise.resolve();
     }
     return AsyncStorage.removeItem(key);
   },
 };
 
-export const supabase = createClient(SUPABASE_URL.trim(), SUPABASE_ANON_KEY.trim(), {
-  auth: {
-    storage: ExpoStorage,
-    autoRefreshToken: true,
-    persistSession: true,
-    detectSessionInUrl: false,
-  },
-});
+const globalForSupabase = globalThis as unknown as {
+  supabase?: SupabaseClient;
+};
+
+export const supabase =
+  globalForSupabase.supabase ??
+  createClient(SUPABASE_URL.trim(), SUPABASE_ANON_KEY.trim(), {
+    auth: {
+      storage: CrossPlatformStorage,
+      autoRefreshToken: true,
+      persistSession: true,
+      detectSessionInUrl: false,
+    },
+  });
+
+if (Platform.OS === 'web') {
+  globalForSupabase.supabase = supabase;
+}

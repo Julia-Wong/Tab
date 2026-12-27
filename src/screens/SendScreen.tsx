@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import {
-  Alert,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -14,6 +13,7 @@ import Numpad from '../components/Numpad';
 import { createPendingTransaction } from '../services/api';
 import { supabase } from '../services/supabase';
 import { FriendSummary } from '../types/models';
+import { showAlert } from '../utils/alert';
 
 export default function SendScreen({
   initialWhoOwes = 'they',
@@ -52,7 +52,6 @@ export default function SendScreen({
     syncUid();
   }, [user]);
 
-  // Clear selectedFriend if they are no longer in the accepted friends list
   useEffect(() => {
     if (selectedFriend && !friends.some((f: FriendSummary) => f.id === selectedFriend)) {
       setSelectedFriend(null);
@@ -75,7 +74,6 @@ export default function SendScreen({
     }
   };
 
-  // Block logging transactions completely if the user has no accepted friends yet
   if (!friends || friends.length === 0) {
     return (
       <ScrollView
@@ -150,7 +148,7 @@ export default function SendScreen({
       });
 
       if (error) {
-        Alert.alert('Error saving transaction', error.message);
+        showAlert('Error saving transaction', error.message);
         return;
       }
 

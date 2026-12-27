@@ -74,11 +74,13 @@ export const buildTransactionsAndSummaries = (
     };
 
     const rawAmount = Number(tx.amount) || 0;
-    const dbStatus = tx.status || 'confirmed';
+    const dbStatus = (tx.status || 'confirmed').toLowerCase();
+    const isGroupSettled = dbStatus === 'group_settled';
     const isSettlement =
+      isGroupSettled ||
       dbStatus === 'completed' ||
       dbStatus === 'settled' ||
-      tx.description === 'Settled Up 🎉';
+      (tx.description || '').includes('Settled Up');
 
     return {
       id: tx.id,
@@ -93,7 +95,9 @@ export const buildTransactionsAndSummaries = (
       code: friendProfile.code,
       note: tx.description || 'Shared Expense',
       amount: `${isPayee ? '+' : '-'}$${rawAmount.toFixed(2)}`,
-      status: isSettlement
+      status: isGroupSettled
+        ? 'settled via group'
+        : isSettlement
         ? 'settled'
         : dbStatus === 'pending'
         ? 'pending'
@@ -130,7 +134,8 @@ export const buildTransactionsAndSummaries = (
       latestNoteByFriend[fid] = tx.note;
     }
 
-    if (tx.dbStatus === 'pending') {
+    // Pending and already group-reconciled transactions do not affect active 1-on-1 balances
+    if (tx.dbStatus === 'pending' || tx.dbStatus === 'group_settled') {
       return;
     }
 
@@ -203,7 +208,11 @@ export const buildTransactionsAndSummaries = (
     let icon = 'swap-horizontal';
     let iconColor = '#6b4eff';
 
-    if (tx.isSettlement) {
+    if (tx.dbStatus === 'group_settled') {
+      text = `Group settled: "${tx.note}" ($${tx.rawAmount.toFixed(2)}) with ${tx.name}`;
+      icon = 'checkmark-done-circle';
+      iconColor = '#00C875';
+    } else if (tx.isSettlement) {
       text = `Settled up $${tx.rawAmount.toFixed(2)} with ${tx.name}`;
       icon = 'checkmark-done-circle';
       iconColor = '#00C875';

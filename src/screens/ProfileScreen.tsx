@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { showAlert } from '../utils/alert';
 import { getInitials } from '../utils/formatters';
 
 export default function ProfileScreen({
@@ -19,9 +20,9 @@ export default function ProfileScreen({
     if (!friendCode) return;
     try {
       await Clipboard.setStringAsync(friendCode);
-      Alert.alert('Copied!', `Friend code ${friendCode} copied to clipboard.`);
+      showAlert('Copied!', `Friend code ${friendCode} copied to clipboard.`);
     } catch {
-      Alert.alert('Error', 'Could not copy friend code.');
+      showAlert('Error', 'Could not copy friend code.');
     }
   };
 

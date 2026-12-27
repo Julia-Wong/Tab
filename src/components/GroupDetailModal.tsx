@@ -1,14 +1,18 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { useState } from 'react';
-import { Alert, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { GroupSummary, OptimizedTransfer } from '../types/models';
 
 interface GroupDetailModalProps {
   group: GroupSummary | null;
   currentUserId: string;
   onClose: () => void;
-  onSettleTransfer: (groupName: string, transfer: OptimizedTransfer) => Promise<boolean>;
+  onSettleTransfer: (
+    groupId: string,
+    groupName: string,
+    transfer: OptimizedTransfer
+  ) => Promise<boolean | { ok: boolean; error?: string }>;
   onDeleteGroup: (groupId: string) => Promise<boolean>;
   onLeaveGroup: (groupId: string) => Promise<boolean>;
 }
@@ -21,7 +25,22 @@ export default function GroupDetailModal({
   onDeleteGroup,
   onLeaveGroup,
 }: GroupDetailModalProps) {
+  const [confirmingTransferId, setConfirmingTransferId] = useState<string | null>(null);
   const [settlingId, setSettlingId] = useState<string | null>(null);
+  const [confirmingDanger, setConfirmingDanger] = useState(false);
+  const [isProcessingDanger, setIsProcessingDanger] = useState(false);
+  const [statusBanner, setStatusBanner] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setConfirmingTransferId(null);
+    setSettlingId(null);
+    setConfirmingDanger(false);
+    setIsProcessingDanger(false);
+    setStatusBanner(null);
+  }, [group?.id]);
 
   if (!group) return null;
 
@@ -29,58 +48,78 @@ export default function GroupDetailModal({
 
   const handleCopyEmail = async (email: string) => {
     if (!email) {
-      Alert.alert('Unavailable', 'No email on file for this member.');
+      setStatusBanner({ type: 'error', text: 'No email address on file for this member.' });
       return;
     }
     try {
       await Clipboard.setStringAsync(email);
-      Alert.alert('Copied!', `E-Transfer email ${email} copied.`);
+      setStatusBanner({ type: 'success', text: `Copied E-Transfer email: ${email}` });
     } catch {
-      Alert.alert('Error', 'Could not copy email.');
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+        try {
+          await navigator.clipboard.writeText(email);
+          setStatusBanner({ type: 'success', text: `Copied E-Transfer email: ${email}` });
+          return;
+        } catch {
+          // Fall through
+        }
+      }
+      setStatusBanner({ type: 'error', text: 'Could not copy email to clipboard.' });
     }
   };
 
-  const confirmSettle = (transfer: OptimizedTransfer) => {
-    Alert.alert(
-      'Confirm Optimized E-Transfer',
-      `Mark $${transfer.amount.toFixed(2)} from ${transfer.fromUser.name} to ${transfer.toUser.name} as paid?\n\nThis records a completed settlement transaction in Supabase and updates the group balances.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Confirm Paid',
-          onPress: async () => {
-            setSettlingId(transfer.id);
-            try {
-              await onSettleTransfer(group.name, transfer);
-            } finally {
-              setSettlingId(null);
-            }
-          },
-        },
-      ]
-    );
+  const handleExecuteSettle = async (transfer: OptimizedTransfer) => {
+    if (settlingId) return;
+    setSettlingId(transfer.id);
+    setStatusBanner(null);
+
+    try {
+      const rawResult = await onSettleTransfer(group.id, group.name, transfer);
+      const ok = typeof rawResult === 'boolean' ? rawResult : Boolean(rawResult?.ok);
+      const errorMsg =
+        typeof rawResult === 'object' && rawResult !== null ? rawResult.error : undefined;
+
+      if (ok) {
+        setConfirmingTransferId(null);
+        setStatusBanner({
+          type: 'success',
+          text: `Recorded $${transfer.amount.toFixed(2)} paid from ${transfer.fromUser.name} to ${transfer.toUser.name}!`,
+        });
+      } else {
+        setStatusBanner({
+          type: 'error',
+          text: errorMsg || 'Could not record payment. Check your Supabase SQL setup.',
+        });
+      }
+    } catch (err: any) {
+      setStatusBanner({
+        type: 'error',
+        text: err?.message || 'Unexpected error while recording payment.',
+      });
+    } finally {
+      setSettlingId(null);
+    }
   };
 
-  const confirmDeleteOrLeave = () => {
-    Alert.alert(
-      isCreator ? 'Delete Group' : 'Leave Group',
-      isCreator
-        ? `Delete "${group.name}"? Your transaction history will remain intact.`
-        : `Leave "${group.name}"?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: isCreator ? 'Delete' : 'Leave',
-          style: 'destructive',
-          onPress: async () => {
-            const ok = isCreator
-              ? await onDeleteGroup(group.id)
-              : await onLeaveGroup(group.id);
-            if (ok) onClose();
-          },
-        },
-      ]
-    );
+  const handleExecuteDanger = async () => {
+    if (isProcessingDanger) return;
+    setIsProcessingDanger(true);
+    setStatusBanner(null);
+
+    try {
+      const ok = isCreator ? await onDeleteGroup(group.id) : await onLeaveGroup(group.id);
+      if (ok) {
+        setConfirmingDanger(false);
+        onClose();
+      } else {
+        setStatusBanner({
+          type: 'error',
+          text: isCreator ? 'Could not delete group.' : 'Could not leave group.',
+        });
+      }
+    } finally {
+      setIsProcessingDanger(false);
+    }
   };
 
   return (
@@ -98,7 +137,36 @@ export default function GroupDetailModal({
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false}>
-            {/* Savings Banner */}
+            {statusBanner && (
+              <View
+                style={[
+                  styles.statusBanner,
+                  statusBanner.type === 'error'
+                    ? styles.statusBannerError
+                    : styles.statusBannerSuccess,
+                ]}
+              >
+                <Ionicons
+                  name={
+                    statusBanner.type === 'error'
+                      ? 'alert-circle-outline'
+                      : 'checkmark-circle-outline'
+                  }
+                  size={18}
+                  color={statusBanner.type === 'error' ? '#dc3545' : '#00A86B'}
+                  style={{ marginRight: 8 }}
+                />
+                <Text
+                  style={[
+                    styles.statusBannerText,
+                    { color: statusBanner.type === 'error' ? '#b02a37' : '#177245' },
+                  ]}
+                >
+                  {statusBanner.text}
+                </Text>
+              </View>
+            )}
+
             {group.isAllSettled ? (
               <View style={styles.settledBanner}>
                 <Ionicons name="checkmark-circle" size={22} color="#00C875" />
@@ -123,7 +191,6 @@ export default function GroupDetailModal({
               </View>
             )}
 
-            {/* Optimized Transfers List */}
             {!group.isAllSettled && (
               <View style={styles.section}>
                 <Text style={styles.sectionLabel}>OPTIMIZED E-TRANSFERS</Text>
@@ -131,6 +198,7 @@ export default function GroupDetailModal({
                   const isParticipant =
                     transfer.fromUser.id === currentUserId ||
                     transfer.toUser.id === currentUserId;
+                  const isConfirming = confirmingTransferId === transfer.id;
                   const isBusy = settlingId === transfer.id;
 
                   return (
@@ -169,25 +237,62 @@ export default function GroupDetailModal({
                       </View>
 
                       {isParticipant ? (
-                        <TouchableOpacity
-                          style={[styles.settleBtn, isBusy && { opacity: 0.6 }]}
-                          onPress={() => confirmSettle(transfer)}
-                          disabled={isBusy}
-                        >
-                          <Ionicons
-                            name="checkmark-circle-outline"
-                            size={16}
-                            color="white"
-                            style={{ marginRight: 6 }}
-                          />
-                          <Text style={styles.settleBtnText}>
-                            {isBusy ? 'Recording...' : 'Mark Paid'}
-                          </Text>
-                        </TouchableOpacity>
+                        isConfirming ? (
+                          <View style={styles.inlineConfirmBox}>
+                            <Text style={styles.inlineConfirmText}>
+                              Record ${transfer.amount.toFixed(2)} paid between{' '}
+                              {transfer.fromUser.name.split(' ')[0]} and{' '}
+                              {transfer.toUser.name.split(' ')[0]}?
+                            </Text>
+                            <View style={styles.inlineConfirmRow}>
+                              <TouchableOpacity
+                                style={styles.inlineCancelBtn}
+                                onPress={() => setConfirmingTransferId(null)}
+                                disabled={isBusy}
+                              >
+                                <Text style={styles.inlineCancelText}>Cancel</Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                style={[styles.inlineConfirmBtn, isBusy && { opacity: 0.6 }]}
+                                onPress={() => handleExecuteSettle(transfer)}
+                                disabled={isBusy}
+                              >
+                                <Ionicons
+                                  name="checkmark-circle-outline"
+                                  size={16}
+                                  color="white"
+                                  style={{ marginRight: 5 }}
+                                />
+                                <Text style={styles.inlineConfirmBtnText}>
+                                  {isBusy ? 'Recording...' : 'Confirm Paid'}
+                                </Text>
+                              </TouchableOpacity>
+                            </View>
+                          </View>
+                        ) : (
+                          <TouchableOpacity
+                            style={styles.settleBtn}
+                            onPress={() => {
+                              setStatusBanner(null);
+                              setConfirmingTransferId(transfer.id);
+                            }}
+                          >
+                            <Ionicons
+                              name="checkmark-circle-outline"
+                              size={16}
+                              color="white"
+                              style={{ marginRight: 6 }}
+                            />
+                            <Text style={styles.settleBtnText}>
+                              Mark Paid · ${transfer.amount.toFixed(2)}
+                            </Text>
+                          </TouchableOpacity>
+                        )
                       ) : (
                         <View style={styles.otherMembersTag}>
                           <Text style={styles.otherMembersTagText}>
-                            Transfer between other group members
+                            Only {transfer.fromUser.name.split(' ')[0]} or{' '}
+                            {transfer.toUser.name.split(' ')[0]} can mark this transfer paid
                           </Text>
                         </View>
                       )}
@@ -197,7 +302,6 @@ export default function GroupDetailModal({
               </View>
             )}
 
-            {/* Group Member Net Balances */}
             <View style={styles.section}>
               <Text style={styles.sectionLabel}>GROUP NET BALANCES</Text>
               <View style={styles.membersCard}>
@@ -235,17 +339,52 @@ export default function GroupDetailModal({
               </View>
             </View>
 
-            <TouchableOpacity style={styles.dangerBtn} onPress={confirmDeleteOrLeave}>
-              <Ionicons
-                name={isCreator ? 'trash-outline' : 'exit-outline'}
-                size={18}
-                color="#dc3545"
-                style={{ marginRight: 6 }}
-              />
-              <Text style={styles.dangerBtnText}>
-                {isCreator ? 'Delete Group' : 'Leave Group'}
-              </Text>
-            </TouchableOpacity>
+            {confirmingDanger ? (
+              <View style={styles.dangerConfirmBox}>
+                <Text style={styles.dangerConfirmText}>
+                  {isCreator
+                    ? `Delete "${group.name}"? Transaction history stays intact.`
+                    : `Leave "${group.name}"?`}
+                </Text>
+                <View style={styles.inlineConfirmRow}>
+                  <TouchableOpacity
+                    style={styles.inlineCancelBtn}
+                    onPress={() => setConfirmingDanger(false)}
+                    disabled={isProcessingDanger}
+                  >
+                    <Text style={styles.inlineCancelText}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.dangerConfirmBtn, isProcessingDanger && { opacity: 0.6 }]}
+                    onPress={handleExecuteDanger}
+                    disabled={isProcessingDanger}
+                  >
+                    <Text style={styles.dangerConfirmBtnText}>
+                      {isProcessingDanger
+                        ? 'Working...'
+                        : isCreator
+                        ? 'Yes, Delete'
+                        : 'Yes, Leave'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : (
+              <TouchableOpacity
+                style={styles.dangerBtn}
+                onPress={() => setConfirmingDanger(true)}
+              >
+                <Ionicons
+                  name={isCreator ? 'trash-outline' : 'exit-outline'}
+                  size={18}
+                  color="#dc3545"
+                  style={{ marginRight: 6 }}
+                />
+                <Text style={styles.dangerBtnText}>
+                  {isCreator ? 'Delete Group' : 'Leave Group'}
+                </Text>
+              </TouchableOpacity>
+            )}
           </ScrollView>
         </View>
       </View>
@@ -254,18 +393,25 @@ export default function GroupDetailModal({
 }
 
 const styles = StyleSheet.create({
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+  },
   modalContent: {
     backgroundColor: '#f8f9fc',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     padding: 24,
     maxHeight: '88%',
+    width: '100%',
+    maxWidth: 480,
   },
   modalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 18,
+    marginBottom: 16,
   },
   modalTitle: { fontSize: 22, fontWeight: 'bold', color: '#1a1a1a' },
   memberCount: { fontSize: 13, color: '#888', marginTop: 2 },
@@ -277,6 +423,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  statusBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 14,
+    marginBottom: 14,
+    borderWidth: 1,
+  },
+  statusBannerSuccess: { backgroundColor: '#EFFFF4', borderColor: '#B8ECC8' },
+  statusBannerError: { backgroundColor: '#FFEBEB', borderColor: '#FFC9C9' },
+  statusBannerText: { flex: 1, fontSize: 13, fontWeight: '600', lineHeight: 18 },
   settledBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -332,19 +489,58 @@ const styles = StyleSheet.create({
   settleBtn: {
     flexDirection: 'row',
     backgroundColor: '#00C875',
-    paddingVertical: 10,
+    paddingVertical: 11,
     borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
   },
   settleBtnText: { color: 'white', fontWeight: 'bold', fontSize: 14 },
-  otherMembersTag: {
-    backgroundColor: '#f5f6f8',
-    paddingVertical: 8,
+  inlineConfirmBox: {
+    backgroundColor: '#F5F8FF',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#DCE7FF',
+  },
+  inlineConfirmText: {
+    fontSize: 13,
+    color: '#234075',
+    fontWeight: '600',
+    marginBottom: 10,
+    textAlign: 'center',
+  },
+  inlineConfirmRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  inlineCancelBtn: {
+    flex: 1,
+    backgroundColor: 'white',
+    borderWidth: 1,
+    borderColor: '#ddd',
+    paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
   },
-  otherMembersTagText: { color: '#888', fontSize: 12 },
+  inlineCancelText: { color: '#555', fontWeight: '600', fontSize: 13 },
+  inlineConfirmBtn: {
+    flex: 2,
+    flexDirection: 'row',
+    backgroundColor: '#00C875',
+    paddingVertical: 10,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  inlineConfirmBtnText: { color: 'white', fontWeight: 'bold', fontSize: 13 },
+  otherMembersTag: {
+    backgroundColor: '#f5f6f8',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  otherMembersTagText: { color: '#888', fontSize: 12, textAlign: 'center' },
   membersCard: {
     backgroundColor: 'white',
     borderRadius: 20,
@@ -379,4 +575,27 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   dangerBtnText: { color: '#dc3545', fontWeight: 'bold', fontSize: 14 },
+  dangerConfirmBox: {
+    backgroundColor: '#FFF5F5',
+    borderWidth: 1,
+    borderColor: '#FFD6D6',
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 24,
+  },
+  dangerConfirmText: {
+    color: '#b02a37',
+    fontSize: 13,
+    fontWeight: '600',
+    marginBottom: 10,
+    textAlign: 'center',
+  },
+  dangerConfirmBtn: {
+    flex: 2,
+    backgroundColor: '#dc3545',
+    paddingVertical: 10,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  dangerConfirmBtnText: { color: 'white', fontWeight: 'bold', fontSize: 13 },
 });

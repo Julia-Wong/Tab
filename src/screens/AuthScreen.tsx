@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
 import { useState } from 'react';
-import { Alert, SafeAreaView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { supabase } from '../services/supabase';
+import { showAlert } from '../utils/alert';
 import { formatFriendCodeDisplay, generateFriendCode } from '../utils/formatters';
 
 export default function AuthScreen({
@@ -29,9 +30,9 @@ export default function AuthScreen({
     if (!friendCode) return;
     try {
       await Clipboard.setStringAsync(friendCode);
-      Alert.alert('Copied!', `Your friend code ${friendCode} has been copied.`);
+      showAlert('Copied!', `Your friend code ${friendCode} has been copied.`);
     } catch {
-      Alert.alert('Error', 'Could not copy friend code.');
+      showAlert('Error', 'Could not copy friend code.');
     }
   };
 
@@ -56,15 +57,15 @@ export default function AuthScreen({
     const trimmedEmail = email.trim().toLowerCase();
 
     if (!trimmedName) {
-      Alert.alert('Missing Name', 'Please enter your full name.');
+      showAlert('Missing Name', 'Please enter your full name.');
       return;
     }
     if (!trimmedEmail || !password) {
-      Alert.alert('Missing Fields', 'Please enter your email and password.');
+      showAlert('Missing Fields', 'Please enter your email and password.');
       return;
     }
     if (password.length < 6) {
-      Alert.alert('Weak Password', 'Password must be at least 6 characters.');
+      showAlert('Weak Password', 'Password must be at least 6 characters.');
       return;
     }
 
@@ -87,13 +88,13 @@ export default function AuthScreen({
 
       if (authError) {
         if (onSignupFlowChange) onSignupFlowChange(false);
-        Alert.alert('Sign Up Failed', authError.message);
+        showAlert('Sign Up Failed', authError.message);
         return;
       }
 
       if (!authData.user) {
         if (onSignupFlowChange) onSignupFlowChange(false);
-        Alert.alert('Sign Up Failed', 'No user was returned from Supabase.');
+        showAlert('Sign Up Failed', 'No user was returned from Supabase.');
         return;
       }
 
@@ -121,7 +122,7 @@ export default function AuthScreen({
           .maybeSingle();
 
         if (!triggerRow) {
-          Alert.alert(
+          showAlert(
             'Database Permission Notice',
             `Your login was created, but public.users rejected the profile row (${dbError.message}). Make sure you ran the SQL RLS script in your Supabase SQL Editor.`
           );
@@ -129,7 +130,6 @@ export default function AuthScreen({
           setFriendCode(formatFriendCodeDisplay(triggerRow.friend_code));
         }
       } else {
-        // Verify exact friend_code stored in public.users
         const { data: savedRow } = await supabase
           .from('users')
           .select('friend_code')
@@ -143,7 +143,7 @@ export default function AuthScreen({
 
       if (!authData.session) {
         setRequiresEmailVerification(true);
-        Alert.alert(
+        showAlert(
           'Email Confirmation Active',
           'Your account was created! Note: "Confirm email" is currently enabled in your Supabase Auth settings, so you must either confirm your email link or turn off "Confirm email" in Supabase -> Authentication -> Providers -> Email before logging in.'
         );
@@ -160,7 +160,7 @@ export default function AuthScreen({
   const handleLogin = async () => {
     const trimmedEmail = email.trim().toLowerCase();
     if (!trimmedEmail || !password) {
-      Alert.alert('Missing Fields', 'Please enter your email and password.');
+      showAlert('Missing Fields', 'Please enter your email and password.');
       return;
     }
 
@@ -173,18 +173,18 @@ export default function AuthScreen({
 
       if (error) {
         if (error.message.toLowerCase().includes('email not confirmed')) {
-          Alert.alert(
+          showAlert(
             'Email Not Confirmed',
             'Supabase blocked login because "Confirm email" is turned on in your Supabase dashboard. Go to Supabase -> Authentication -> Providers -> Email and toggle OFF "Confirm email".'
           );
         } else {
-          Alert.alert('Sign In Failed', error.message);
+          showAlert('Sign In Failed', error.message);
         }
         return;
       }
 
       if (!data.user) {
-        Alert.alert('Error', 'Unable to find your account.');
+        showAlert('Error', 'Unable to find your account.');
         return;
       }
 
@@ -235,7 +235,7 @@ export default function AuthScreen({
           .upsert([recoveredProfile], { onConflict: 'id' });
 
         if (healError) {
-          Alert.alert(
+          showAlert(
             'Database Sync Error',
             'Could not save your profile to public.users: ' + healError.message
           );
@@ -256,7 +256,7 @@ export default function AuthScreen({
     const name = fullName.trim();
 
     if (!name) {
-      Alert.alert('Missing Name', 'Please enter your name.');
+      showAlert('Missing Name', 'Please enter your name.');
       return;
     }
 
@@ -269,7 +269,7 @@ export default function AuthScreen({
       } = await supabase.auth.getUser();
 
       if (userError || !user || !user.email) {
-        Alert.alert('Session Expired', 'Please sign in again.');
+        showAlert('Session Expired', 'Please sign in again.');
         setView('login');
         return;
       }
@@ -288,7 +288,7 @@ export default function AuthScreen({
       );
 
       if (saveError) {
-        Alert.alert('Error', 'Could not save profile to database: ' + saveError.message);
+        showAlert('Error', 'Could not save profile to database: ' + saveError.message);
         return;
       }
 
@@ -404,6 +404,7 @@ export default function AuthScreen({
               value={password}
               onChangeText={setPassword}
               secureTextEntry={!showPassword}
+              onSubmitEditing={handleLogin}
             />
             <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
               <Ionicons
@@ -468,6 +469,7 @@ export default function AuthScreen({
               value={password}
               onChangeText={setPassword}
               secureTextEntry={!showPassword}
+              onSubmitEditing={handleSignUp}
             />
             <TouchableOpacity onPress={() => setShowPassword(!showPassword)}>
               <Ionicons

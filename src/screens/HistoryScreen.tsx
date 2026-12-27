@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import {
-  Alert,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -13,6 +12,7 @@ import SettleUpModal from '../components/SettleUpModal';
 import { createSettlementTransaction } from '../services/api';
 import { supabase } from '../services/supabase';
 import { FriendSummary, TransactionItem } from '../types/models';
+import { showAlert } from '../utils/alert';
 
 export default function HistoryScreen({
   initialFriend = null,
@@ -68,7 +68,7 @@ export default function HistoryScreen({
       });
 
       if (error) {
-        Alert.alert('Error settling up', error.message);
+        showAlert('Error settling up', error.message);
         return;
       }
 
@@ -245,87 +245,105 @@ export default function HistoryScreen({
               </Text>
             </View>
           ) : (
-            friendTransactions.map((tx: TransactionItem) => (
-              <View key={tx.id} style={styles.historyCard}>
-                <View style={styles.historyCardRow}>
-                  <View style={{ flex: 1, paddingRight: 12 }}>
-                    <Text style={styles.historyNote}>"{tx.note}"</Text>
-                    <Text style={styles.historyDate}>
-                      {tx.createdAt
-                        ? new Date(tx.createdAt).toLocaleDateString(undefined, {
-                            month: 'short',
-                            day: 'numeric',
-                            year: 'numeric',
-                          })
-                        : 'Recent'}
-                    </Text>
-                    <View style={styles.confirmedRow}>
-                      <Ionicons
-                        name={
-                          tx.dbStatus === 'pending'
-                            ? 'time-outline'
-                            : 'checkmark-circle-outline'
-                        }
-                        size={14}
-                        color={tx.dbStatus === 'pending' ? '#F5A623' : '#28a745'}
-                      />
+            friendTransactions.map((tx: TransactionItem) => {
+              const isGroupSettled = tx.dbStatus === 'group_settled';
+              return (
+                <View key={tx.id} style={styles.historyCard}>
+                  <View style={styles.historyCardRow}>
+                    <View style={{ flex: 1, paddingRight: 12 }}>
+                      <Text style={styles.historyNote}>"{tx.note}"</Text>
+                      <Text style={styles.historyDate}>
+                        {tx.createdAt
+                          ? new Date(tx.createdAt).toLocaleDateString(undefined, {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                            })
+                          : 'Recent'}
+                      </Text>
+                      <View style={styles.confirmedRow}>
+                        <Ionicons
+                          name={
+                            tx.dbStatus === 'pending'
+                              ? 'time-outline'
+                              : isGroupSettled
+                              ? 'checkmark-done-circle-outline'
+                              : 'checkmark-circle-outline'
+                          }
+                          size={14}
+                          color={
+                            tx.dbStatus === 'pending'
+                              ? '#F5A623'
+                              : isGroupSettled
+                              ? '#6b4eff'
+                              : '#28a745'
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.confirmedText,
+                            tx.dbStatus === 'pending' && { color: '#F5A623' },
+                            isGroupSettled && { color: '#6b4eff' },
+                          ]}
+                        >
+                          {isGroupSettled
+                            ? 'Settled via Group'
+                            : tx.isSettlement
+                            ? 'Settlement Payment'
+                            : tx.dbStatus === 'pending'
+                            ? 'Pending Confirmation'
+                            : 'Confirmed'}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={{ alignItems: 'flex-end' }}>
                       <Text
                         style={[
-                          styles.confirmedText,
-                          tx.dbStatus === 'pending' && { color: '#F5A623' },
+                          styles.historyAmount,
+                          {
+                            color: isGroupSettled
+                              ? '#888'
+                              : tx.isSettlement
+                              ? '#6b4eff'
+                              : tx.isPositive
+                              ? '#28a745'
+                              : '#dc3545',
+                          },
                         ]}
                       >
-                        {tx.isSettlement
-                          ? 'Settlement Payment'
-                          : tx.dbStatus === 'pending'
-                          ? 'Pending Confirmation'
-                          : 'Confirmed'}
+                        {tx.amount}
+                      </Text>
+                      <Text style={styles.historyStatus}>
+                        {isGroupSettled
+                          ? 'Cleared'
+                          : tx.isSettlement
+                          ? 'Balance Paid'
+                          : tx.isPositive
+                          ? `${friendFirstName} owes you`
+                          : `You owe ${friendFirstName}`}
                       </Text>
                     </View>
                   </View>
-                  <View style={{ alignItems: 'flex-end' }}>
-                    <Text
-                      style={[
-                        styles.historyAmount,
-                        {
-                          color: tx.isSettlement
-                            ? '#6b4eff'
-                            : tx.isPositive
-                            ? '#28a745'
-                            : '#dc3545',
-                        },
-                      ]}
-                    >
-                      {tx.amount}
-                    </Text>
-                    <Text style={styles.historyStatus}>
-                      {tx.isSettlement
-                        ? 'Balance Paid'
-                        : tx.isPositive
-                        ? `${friendFirstName} owes you`
-                        : `You owe ${friendFirstName}`}
-                    </Text>
-                  </View>
-                </View>
 
-                {tx.dbStatus === 'pending' && (
-                  <View style={styles.pendingActionRow}>
-                    <TouchableOpacity
-                      style={styles.pendingDeclineBtn}
-                      onPress={() => onDeclinePending && onDeclinePending(tx.id)}
-                    >
-                      <Text style={styles.pendingDeclineText}>Decline</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.pendingAcceptBtn}
-                      onPress={() => onAcceptPending && onAcceptPending(tx.id)}
-                    >
-                      <Text style={styles.pendingAcceptText}>Confirm Transaction</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
-              </View>
-            ))
+                  {tx.dbStatus === 'pending' && (
+                    <View style={styles.pendingActionRow}>
+                      <TouchableOpacity
+                        style={styles.pendingDeclineBtn}
+                        onPress={() => onDeclinePending && onDeclinePending(tx.id)}
+                      >
+                        <Text style={styles.pendingDeclineText}>Decline</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.pendingAcceptBtn}
+                        onPress={() => onAcceptPending && onAcceptPending(tx.id)}
+                      >
+                        <Text style={styles.pendingAcceptText}>Confirm Transaction</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                </View>
+              );
+            })
           )}
         </View>
       </ScrollView>

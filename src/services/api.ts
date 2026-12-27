@@ -290,7 +290,6 @@ export const fetchUserGroupsData = async (
 
   const allMemberIds = Array.from(allMemberIdSet);
 
-  // Fetch member profiles (permitted by RLS can_view_user_profile because they share a group)
   const { data: memberProfiles } = await supabase
     .from('users')
     .select('id, name, email, friend_code')
@@ -309,8 +308,6 @@ export const fetchUserGroupsData = async (
     };
   });
 
-  // Fetch all transactions strictly between members of the user's groups
-  // (permitted by RLS transactions_select_own_or_group)
   const { data: groupTxRows } = await supabase
     .from('transactions')
     .select('id, payer_id, payee_id, amount, description, status')
@@ -336,7 +333,6 @@ export const fetchUserGroupsData = async (
       );
     });
 
-    // Strictly filter transactions where BOTH participants are in THIS specific group
     const scopedTxs = allGroupTxs.filter(
       (tx: any) => mIdSet.has(tx.payer_id) && mIdSet.has(tx.payee_id)
     );
@@ -377,7 +373,6 @@ export const createFriendGroup = async (params: {
     return { error: { message: 'Please select at least 1 accepted friend for the group.' } };
   }
 
-  // 1. Insert the group (RLS checks auth.uid() = created_by)
   const { data: createdGroup, error: groupErr } = await supabase
     .from('groups')
     .insert([{ name: trimmedName, created_by: params.creatorId }])
@@ -388,7 +383,6 @@ export const createFriendGroup = async (params: {
     return { error: groupErr || { message: 'Could not create group.' } };
   }
 
-  // 2. Insert all members (RLS checks creator & accepted friendship for each member)
   const rowsToInsert = uniqueMemberIds.map((uid) => ({
     group_id: createdGroup.id,
     user_id: uid,
@@ -397,7 +391,6 @@ export const createFriendGroup = async (params: {
   const { error: membersErr } = await supabase.from('group_members').insert(rowsToInsert);
 
   if (membersErr) {
-    // Rollback group if member insertion failed
     await supabase.from('groups').delete().eq('id', createdGroup.id);
     return { error: membersErr };
   }
@@ -434,7 +427,6 @@ export const createPendingTransaction = async (params: {
   amount: number;
   description: string;
 }) => {
-  // Enforce that an ACCEPTED friendship exists between both accounts
   const { data: acceptedRows, error: checkErr } = await supabase
     .from('friendships')
     .select('id, status')
@@ -493,6 +485,28 @@ export const createSettlementTransaction = async (params: {
   ]);
 };
 
+export const settleGroupTransfer = async (params: {
+  groupId: string;
+  payerId: string;
+  payeeId: string;
+  amount: number;
+  description?: string;
+}) => {
+  const { data, error } = await supabase.rpc('settle_group_transfer', {
+    p_group_id: params.groupId,
+    p_payer_id: params.payerId,
+    p_payee_id: params.payeeId,
+    p_amount: params.amount,
+    p_description: params.description || 'Settled Up 🎉',
+  });
+
+  if (error) {
+    return { data: null, error };
+  }
+
+  return { data, error: null };
+};
+
 export const fetchUserFriendCode = async (userId: string): Promise<string | null> => {
   const { data } = await supabase
     .from('users')
@@ -512,7 +526,6 @@ export const sendFriendRequestByCode = async (params: {
   myFriendCode?: string;
   formattedCode: string;
 }) => {
-  // 1. Resolve current user ID from props or live Supabase session
   let currentUserId = params.myUserId || params.user?.id || null;
   if (!currentUserId) {
     const {
@@ -528,7 +541,6 @@ export const sendFriendRequestByCode = async (params: {
     };
   }
 
-  // 2. Ensure own profile row exists in public.users (strict RLS: auth.uid() = id)
   const { data: myRow } = await supabase
     .from('users')
     .select('id, friend_code')
@@ -574,7 +586,6 @@ export const sendFriendRequestByCode = async (params: {
     };
   }
 
-  // 3. Look up user via secure RLS-safe RPC function (prevents scraping all users)
   const searchParam = rawSearchInput.includes('@') ? rawSearchInput.toLowerCase() : targetCore;
   const { data: rpcRows, error: rpcError } = await supabase.rpc('lookup_user_by_friend_code', {
     search_code: searchParam,
@@ -610,7 +621,6 @@ export const sendFriendRequestByCode = async (params: {
     };
   }
 
-  // 4. Check existing friendship or pending request in either direction
   const { data: existingRows, error: checkErr } = await supabase
     .from('friendships')
     .select('id, user_id, friend_id, status')
@@ -641,7 +651,6 @@ export const sendFriendRequestByCode = async (params: {
       };
     }
 
-    // If the other person already sent YOU a pending request, accept it automatically
     if (existing.user_id === matchedFriend.id && existing.friend_id === currentUserId) {
       const { error: acceptErr } = await supabase
         .from('friendships')
@@ -666,7 +675,6 @@ export const sendFriendRequestByCode = async (params: {
     };
   }
 
-  // 5. Insert a new PENDING friend request (strict RLS checks auth.uid() = user_id & status = 'pending')
   const { error: insertError } = await supabase.from('friendships').insert([
     {
       user_id: currentUserId,

@@ -19,7 +19,7 @@ export interface GroupOptimizationResult {
 
 /**
  * Runs a greedy debt-simplification algorithm strictly scoped to the provided
- * group members and the confirmed/completed transactions between them.
+ * group members and the active confirmed/completed transactions between them.
  *
  * Uses integer cents internally to avoid floating-point rounding drift.
  */
@@ -40,7 +40,7 @@ export function optimizeGroupDebts(
     if (tx.payer_id === tx.payee_id) return;
 
     const status = (tx.status || 'confirmed').toLowerCase();
-    if (status === 'pending' || status === 'declined') return;
+    if (status === 'pending' || status === 'declined' || status === 'group_settled') return;
 
     const cents = Math.round((Number(tx.amount) || 0) * 100);
     if (cents <= 0) return;
@@ -50,20 +50,17 @@ export function optimizeGroupDebts(
       status === 'settled' ||
       (tx.description || '').includes('Settled Up');
 
-    // Pairwise key sorted lexicographically so (A, B) and (B, A) share one entry
     const [firstId, secondId] =
       tx.payer_id < tx.payee_id ? [tx.payer_id, tx.payee_id] : [tx.payee_id, tx.payer_id];
     const pairKey = `${firstId}|${secondId}`;
 
     if (isSettlement) {
-      // payer_id sent cash to payee_id to reduce debt
       netCentsByUser[tx.payer_id] += cents;
       netCentsByUser[tx.payee_id] -= cents;
 
       const delta = tx.payer_id === firstId ? cents : -cents;
       pairwiseCents[pairKey] = (pairwiseCents[pairKey] || 0) + delta;
     } else {
-      // Confirmed expense: payer_id owes payee_id
       netCentsByUser[tx.payer_id] -= cents;
       netCentsByUser[tx.payee_id] += cents;
 
@@ -82,12 +79,10 @@ export function optimizeGroupDebts(
     memberMap[m.id] = m;
   });
 
-  // Count how many 1-on-1 pairwise transfers would be required without optimization
   const originalTransferCount = Object.values(pairwiseCents).filter(
     (cents) => Math.abs(cents) >= 1
   ).length;
 
-  // Separate into debtors (negative net balance) and creditors (positive net balance)
   const debtors: { id: string; cents: number }[] = [];
   const creditors: { id: string; cents: number }[] = [];
 
@@ -99,7 +94,6 @@ export function optimizeGroupDebts(
     }
   });
 
-  // Greedy step: repeatedly match the largest debtor with the largest creditor
   const optimizedTransfers: OptimizedTransfer[] = [];
 
   while (debtors.length > 0 && creditors.length > 0) {

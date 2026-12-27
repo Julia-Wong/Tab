@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { Alert, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { FriendSummary } from '../types/models';
+import { showAlert } from '../utils/alert';
 
 interface SettleUpModalProps {
   visible: boolean;
@@ -22,24 +23,19 @@ export default function SettleUpModal({
 
   const handleCopyEmail = async (emailToCopy: string) => {
     if (!emailToCopy) {
-      Alert.alert('Unavailable', 'No email address on file for this friend.');
+      showAlert('Unavailable', 'No email address on file for this friend.');
       return;
     }
     try {
       await Clipboard.setStringAsync(emailToCopy);
-      Alert.alert('Copied!', `Copied ${emailToCopy} to clipboard.`);
+      showAlert('Copied!', `Copied ${emailToCopy} to clipboard.`);
     } catch {
-      Alert.alert('Error', 'Could not copy email address.');
+      showAlert('Error', 'Could not copy email address.');
     }
   };
 
   return (
-    <Modal
-      animationType="slide"
-      transparent={true}
-      visible={visible}
-      onRequestClose={onClose}
-    >
+    <Modal animationType="slide" transparent={true} visible={visible} onRequestClose={onClose}>
       <View style={styles.modalOverlay}>
         <View style={styles.modalContent}>
           <View style={styles.modalHeader}>
@@ -116,9 +112,7 @@ export default function SettleUpModal({
 
           <View style={styles.amountRow}>
             <Text style={styles.amountRowLabel}>Amount to settle</Text>
-            <Text style={styles.amountRowValue}>
-              ${selectedFriend.rawAmount.toFixed(2)}
-            </Text>
+            <Text style={styles.amountRowValue}>${selectedFriend.rawAmount.toFixed(2)}</Text>
           </View>
           <View style={styles.infoBanner}>
             <Text style={styles.infoBannerText}>
@@ -151,13 +145,20 @@ export default function SettleUpModal({
 }
 
 const styles = StyleSheet.create({
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+  },
   modalContent: {
     backgroundColor: 'white',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 24,
     minHeight: 400,
+    width: '100%',
+    maxWidth: 480,
   },
   modalHeader: {
     flexDirection: 'row',

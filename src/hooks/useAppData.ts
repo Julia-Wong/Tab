@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert } from 'react-native';
 import {
   acceptFriendRequest,
   confirmTransactionById,
   createFriendGroup,
-  createSettlementTransaction,
   declineOrCancelFriendRequest,
   deleteFriendGroup,
   deleteTransactionById,
@@ -12,6 +10,7 @@ import {
   fetchUserAppData,
   fetchUserGroupsData,
   leaveFriendGroup,
+  settleGroupTransfer,
 } from '../services/api';
 import { supabase } from '../services/supabase';
 import {
@@ -23,6 +22,7 @@ import {
   TransactionItem,
   UserProfile,
 } from '../types/models';
+import { showAlert } from '../utils/alert';
 
 export function useAppData() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -160,7 +160,7 @@ export function useAppData() {
   const handleAcceptPending = async (txId: string) => {
     const { error } = await confirmTransactionById(txId);
     if (error) {
-      Alert.alert('Error', 'Could not confirm request: ' + error.message);
+      showAlert('Error', 'Could not confirm request: ' + error.message);
       return;
     }
     await handleRefreshData();
@@ -169,7 +169,7 @@ export function useAppData() {
   const handleDeclinePending = async (txId: string) => {
     const { error } = await deleteTransactionById(txId);
     if (error) {
-      Alert.alert('Error', 'Could not decline request: ' + error.message);
+      showAlert('Error', 'Could not decline request: ' + error.message);
       return;
     }
     await handleRefreshData();
@@ -178,17 +178,17 @@ export function useAppData() {
   const handleAcceptFriendRequest = async (friendshipId: string, friendName: string) => {
     const { error } = await acceptFriendRequest(friendshipId);
     if (error) {
-      Alert.alert('Error', 'Could not accept friend request: ' + error.message);
+      showAlert('Error', 'Could not accept friend request: ' + error.message);
       return;
     }
-    Alert.alert('Friend Added!', `You and ${friendName} are now friends and can log transactions!`);
+    showAlert('Friend Added!', `You and ${friendName} are now friends and can log transactions!`);
     await handleRefreshData();
   };
 
   const handleDeclineFriendRequest = async (friendshipId: string) => {
     const { error } = await declineOrCancelFriendRequest(friendshipId);
     if (error) {
-      Alert.alert('Error', 'Could not remove friend request: ' + error.message);
+      showAlert('Error', 'Could not remove friend request: ' + error.message);
       return;
     }
     await handleRefreshData();
@@ -203,11 +203,11 @@ export function useAppData() {
     });
 
     if (error) {
-      Alert.alert('Could Not Create Group', error.message);
+      showAlert('Could Not Create Group', error.message);
       return false;
     }
 
-    Alert.alert('Group Created!', `"${name.trim()}" is ready for optimized settle-ups.`);
+    showAlert('Group Created!', `"${name.trim()}" is ready for optimized settle-ups.`);
     await handleRefreshData();
     return true;
   };
@@ -215,7 +215,7 @@ export function useAppData() {
   const handleDeleteGroup = async (groupId: string) => {
     const { error } = await deleteFriendGroup(groupId);
     if (error) {
-      Alert.alert('Error', 'Could not delete group: ' + error.message);
+      showAlert('Error', 'Could not delete group: ' + error.message);
       return false;
     }
     await handleRefreshData();
@@ -226,32 +226,32 @@ export function useAppData() {
     if (!user.id) return false;
     const { error } = await leaveFriendGroup(groupId, user.id);
     if (error) {
-      Alert.alert('Error', 'Could not leave group: ' + error.message);
+      showAlert('Error', 'Could not leave group: ' + error.message);
       return false;
     }
     await handleRefreshData();
     return true;
   };
 
-  const handleSettleGroupTransfer = async (groupName: string, transfer: OptimizedTransfer) => {
-    const { error } = await createSettlementTransaction({
+  const handleSettleGroupTransfer = async (
+    groupId: string,
+    groupName: string,
+    transfer: OptimizedTransfer
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const { error } = await settleGroupTransfer({
+      groupId,
       payerId: transfer.fromUser.id,
       payeeId: transfer.toUser.id,
       amount: transfer.amount,
-      description: `Group Settle Up (${groupName}) 🎉`,
+      description: `Settled Up (${groupName}) 🎉`,
     });
 
     if (error) {
-      Alert.alert('Error Settling Up', error.message);
-      return false;
+      return { ok: false, error: error.message };
     }
 
-    Alert.alert(
-      'Transfer Recorded!',
-      `Recorded $${transfer.amount.toFixed(2)} from ${transfer.fromUser.name} to ${transfer.toUser.name}.`
-    );
     await handleRefreshData();
-    return true;
+    return { ok: true };
   };
 
   const handleMarkNotificationsRead = (updated: NotificationItem[]) => {

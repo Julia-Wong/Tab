@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActivityIndicator, SafeAreaView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, SafeAreaView, StyleSheet, Text, View } from 'react-native';
 import BottomTabBar from '../components/BottomTabBar';
 import { useAppData } from '../hooks/useAppData';
 import AuthScreen from '../screens/AuthScreen';
@@ -61,8 +61,19 @@ export default function App() {
     handleRefreshData();
   };
 
-  if (initialLoading) {
+  const wrapWebShell = (children: React.ReactNode) => {
+    if (Platform.OS !== 'web') {
+      return children;
+    }
     return (
+      <View style={styles.webBackdrop}>
+        <View style={styles.webPhoneShell}>{children}</View>
+      </View>
+    );
+  };
+
+  if (initialLoading) {
+    return wrapWebShell(
       <SafeAreaView style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#6b4eff" />
         <Text style={styles.loadingText}>Loading your account...</Text>
@@ -71,7 +82,7 @@ export default function App() {
   }
 
   if (!isAuthenticated) {
-    return (
+    return wrapWebShell(
       <AuthScreen
         startOnCompleteProfile={needsProfile}
         onSignupFlowChange={setSignupFlowActive}
@@ -184,7 +195,7 @@ export default function App() {
     }
   };
 
-  return (
+  return wrapWebShell(
     <SafeAreaView style={styles.container}>
       <View style={styles.content}>{renderScreen()}</View>
       {activeTab !== 'Notifications' && (
@@ -199,6 +210,23 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  webBackdrop: {
+    flex: 1,
+    backgroundColor: '#eceef6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webPhoneShell: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 480,
+    backgroundColor: '#f8f9fc',
+    overflow: 'hidden',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.08,
+    shadowRadius: 24,
+  },
   container: { flex: 1, backgroundColor: '#f8f9fc' },
   loadingContainer: {
     flex: 1,
