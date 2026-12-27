@@ -1,4 +1,9 @@
-import { FriendSummary, NotificationItem, TransactionItem } from '../types/models';
+import {
+  FriendRequestItem,
+  FriendSummary,
+  NotificationItem,
+  TransactionItem,
+} from '../types/models';
 
 const AVATAR_COLORS = ['#6b4eff', '#9B51E0', '#00C875', '#F5A623', '#FF4D4D', '#00A8FF'];
 
@@ -44,10 +49,11 @@ export const formatCurrency = (num: number): string => {
 
 export const buildTransactionsAndSummaries = (
   userId: string,
-  allOtherIds: string[],
+  acceptedFriendIds: string[],
   userMap: Record<string, any>,
   validTxRows: any[],
-  readNotificationIds: string[]
+  readNotificationIds: string[],
+  incomingFriendRequests: FriendRequestItem[] = []
 ): {
   formattedTransactions: TransactionItem[];
   pendingRequests: TransactionItem[];
@@ -108,7 +114,7 @@ export const buildTransactionsAndSummaries = (
   const latestNoteByFriend: Record<string, string> = {};
   const txHistoryByFriend: Record<string, TransactionItem[]> = {};
 
-  allOtherIds.forEach((fid) => {
+  acceptedFriendIds.forEach((fid) => {
     balancesByFriend[fid] = 0;
     txHistoryByFriend[fid] = [];
   });
@@ -143,7 +149,7 @@ export const buildTransactionsAndSummaries = (
     }
   });
 
-  const friendSummaries: FriendSummary[] = allOtherIds.map((fid) => {
+  const friendSummaries: FriendSummary[] = acceptedFriendIds.map((fid) => {
     const profile = userMap[fid] || {
       id: fid,
       name: 'User',
@@ -181,7 +187,18 @@ export const buildTransactionsAndSummaries = (
     };
   });
 
-  const liveNotifications: NotificationItem[] = formattedTransactions.slice(0, 15).map((tx) => {
+  const friendRequestNotifications: NotificationItem[] = incomingFriendRequests.map((req) => ({
+    id: `fr-${req.friendshipId}`,
+    icon: 'person-add-outline',
+    iconColor: '#6b4eff',
+    text: `${req.name} sent you a friend request. Open Friends to accept or decline.`,
+    time: req.createdAt
+      ? new Date(req.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+      : 'Recent',
+    unread: !readNotificationIds.includes(`fr-${req.friendshipId}`),
+  }));
+
+  const txNotifications: NotificationItem[] = formattedTransactions.slice(0, 15).map((tx) => {
     let text = '';
     let icon = 'swap-horizontal';
     let iconColor = '#6b4eff';
@@ -222,6 +239,6 @@ export const buildTransactionsAndSummaries = (
     formattedTransactions,
     pendingRequests,
     friendSummaries,
-    liveNotifications,
+    liveNotifications: [...friendRequestNotifications, ...txNotifications],
   };
 };

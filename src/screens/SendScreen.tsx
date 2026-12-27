@@ -1,14 +1,26 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import {
+  Alert,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import Numpad from '../components/Numpad';
-import { createPendingTransaction, fetchFallbackUsers } from '../services/api';
+import { createPendingTransaction } from '../services/api';
 import { supabase } from '../services/supabase';
+import { FriendSummary } from '../types/models';
 
 export default function SendScreen({
   initialWhoOwes = 'they',
   user,
-  friends: propFriends = [],
+  friends = [],
+  isRefreshing = false,
+  onRefresh,
   onTransactionAdded,
   onNavigate,
 }: any) {
@@ -17,7 +29,6 @@ export default function SendScreen({
   const [whoOwes, setWhoOwes] = useState<'they' | 'i'>(initialWhoOwes);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
-  const [friends, setFriends] = useState<any[]>(propFriends);
   const [myUserId, setMyUserId] = useState<string | null>(user?.id || null);
   const [isSending, setIsSending] = useState(false);
 
@@ -26,25 +37,28 @@ export default function SendScreen({
   }, [initialWhoOwes]);
 
   useEffect(() => {
-    const loadUsers = async () => {
+    const syncUid = async () => {
+      if (user?.id) {
+        setMyUserId(user.id);
+        return;
+      }
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      const currentUid = user?.id || session?.user?.id;
-      if (!currentUid) return;
-      setMyUserId(currentUid);
-
-      if (propFriends && propFriends.length > 0) {
-        setFriends(propFriends);
-        return;
+      if (session?.user?.id) {
+        setMyUserId(session.user.id);
       }
-
-      const fallback = await fetchFallbackUsers(currentUid);
-      setFriends(fallback);
     };
+    syncUid();
+  }, [user]);
 
-    loadUsers();
-  }, [propFriends, user]);
+  // Clear selectedFriend if they are no longer in the accepted friends list
+  useEffect(() => {
+    if (selectedFriend && !friends.some((f: FriendSummary) => f.id === selectedFriend)) {
+      setSelectedFriend(null);
+      setStep(1);
+    }
+  }, [friends, selectedFriend]);
 
   const handleNumpadPress = (val: string) => {
     if (val === 'back') {
@@ -61,10 +75,45 @@ export default function SendScreen({
     }
   };
 
-  const selectedFriendObj = friends.find((f) => f.id === selectedFriend);
+  // Block logging transactions completely if the user has no accepted friends yet
+  if (!friends || friends.length === 0) {
+    return (
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={styles.emptyStateContainer}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => onRefresh && onRefresh()}
+            tintColor="#6b4eff"
+          />
+        }
+      >
+        <View style={styles.emptyIconCircle}>
+          <Ionicons name="people-outline" size={40} color="#6b4eff" />
+        </View>
+        <Text style={styles.emptyTitle}>No Friends Connected Yet</Text>
+        <Text style={styles.emptySubtitle}>
+          You can only log transactions with accepted friends. Send a friend request and wait for
+          them to accept before splitting expenses.
+        </Text>
+        <TouchableOpacity
+          style={styles.goToFriendsBtn}
+          onPress={() => onNavigate && onNavigate('Friends')}
+        >
+          <Ionicons name="person-add-outline" size={18} color="white" style={{ marginRight: 8 }} />
+          <Text style={styles.goToFriendsBtnText}>Add a Friend</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    );
+  }
+
+  const selectedFriendObj: FriendSummary | undefined = friends.find(
+    (f: FriendSummary) => f.id === selectedFriend
+  );
   const parsedAmount = parseFloat(amount);
   const isReady =
-    selectedFriend !== null &&
+    selectedFriendObj !== undefined &&
     amount.length > 0 &&
     amount !== '.' &&
     !isNaN(parsedAmount) &&
@@ -116,60 +165,55 @@ export default function SendScreen({
 
   if (step === 1) {
     return (
-      <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.container}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => onRefresh && onRefresh()}
+            tintColor="#6b4eff"
+          />
+        }
+      >
         <View style={styles.header}>
           <Text style={styles.title}>New Transaction</Text>
-          <Text style={styles.subtitle}>Log a debt between you and a friend</Text>
+          <Text style={styles.subtitle}>Log a debt between you and an accepted friend</Text>
         </View>
 
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>WITH</Text>
-          {friends.length === 0 ? (
-            <TouchableOpacity
-              style={styles.emptyFriendsBox}
-              onPress={() => onNavigate && onNavigate('Friends')}
-            >
-              <Text style={styles.emptyFriendsText}>
-                No friends found. Tap here to add a friend by their code first!
-              </Text>
-            </TouchableOpacity>
-          ) : (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              style={styles.friendsList}
-            >
-              {friends.map((friend) => {
-                const isSelected = selectedFriend === friend.id;
-                return (
-                  <TouchableOpacity
-                    key={friend.id}
-                    style={styles.friendItem}
-                    onPress={() => setSelectedFriend(friend.id)}
-                    activeOpacity={0.7}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.friendsList}>
+            {friends.map((friend: FriendSummary) => {
+              const isSelected = selectedFriend === friend.id;
+              return (
+                <TouchableOpacity
+                  key={friend.id}
+                  style={styles.friendItem}
+                  onPress={() => setSelectedFriend(friend.id)}
+                  activeOpacity={0.7}
+                >
+                  <View
+                    style={[
+                      styles.avatar,
+                      { backgroundColor: friend.color || '#6b4eff' },
+                      isSelected && { borderWidth: 3, borderColor: '#1a1a1a' },
+                    ]}
                   >
-                    <View
-                      style={[
-                        styles.avatar,
-                        { backgroundColor: friend.color || '#6b4eff' },
-                        isSelected && { borderWidth: 3, borderColor: '#1a1a1a' },
-                      ]}
-                    >
-                      <Text style={styles.avatarText}>{friend.initials}</Text>
-                    </View>
-                    <Text
-                      style={[
-                        styles.friendName,
-                        isSelected && { color: '#6b4eff', fontWeight: 'bold' },
-                      ]}
-                    >
-                      {friend.name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          )}
+                    <Text style={styles.avatarText}>{friend.initials}</Text>
+                  </View>
+                  <Text
+                    style={[
+                      styles.friendName,
+                      isSelected && { color: '#6b4eff', fontWeight: 'bold' },
+                    ]}
+                  >
+                    {friend.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
         </View>
 
         <View style={styles.section}>
@@ -340,6 +384,45 @@ export default function SendScreen({
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8f9fc' },
+  emptyStateContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 32,
+    paddingBottom: 60,
+  },
+  emptyIconCircle: {
+    width: 84,
+    height: 84,
+    borderRadius: 42,
+    backgroundColor: '#F0EFFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  emptyTitle: {
+    fontSize: 22,
+    fontWeight: 'bold',
+    color: '#1a1a1a',
+    marginBottom: 10,
+    textAlign: 'center',
+  },
+  emptySubtitle: {
+    fontSize: 15,
+    color: '#666',
+    textAlign: 'center',
+    lineHeight: 22,
+    marginBottom: 28,
+  },
+  goToFriendsBtn: {
+    flexDirection: 'row',
+    backgroundColor: '#6b4eff',
+    paddingHorizontal: 28,
+    paddingVertical: 15,
+    borderRadius: 16,
+    alignItems: 'center',
+  },
+  goToFriendsBtnText: { color: 'white', fontSize: 16, fontWeight: 'bold' },
   header: { paddingHorizontal: 20, paddingTop: 60, paddingBottom: 20 },
   title: { fontSize: 24, fontWeight: 'bold', color: '#1a1a1a', marginBottom: 4 },
   subtitle: { fontSize: 14, color: '#999' },
@@ -351,14 +434,6 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     letterSpacing: 0.5,
   },
-  emptyFriendsBox: {
-    backgroundColor: 'white',
-    padding: 16,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#e0e0e0',
-  },
-  emptyFriendsText: { color: '#6b4eff', fontSize: 14, textAlign: 'center', fontWeight: '500' },
   friendsList: { flexDirection: 'row', overflow: 'visible' },
   friendItem: { alignItems: 'center', marginRight: 16 },
   avatar: {

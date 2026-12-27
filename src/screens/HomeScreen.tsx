@@ -1,19 +1,31 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import PendingRequestModal from '../components/PendingRequestModal';
-import { FriendSummary, TransactionItem } from '../types/models';
+import { FriendRequestItem, FriendSummary, TransactionItem } from '../types/models';
 import { formatCurrency } from '../utils/formatters';
 
 export default function HomeScreen({
   onNavigate,
   user,
   pendingRequests = [],
+  incomingFriendRequests = [],
   onAcceptPending,
   onDeclinePending,
+  onAcceptFriendRequest,
+  onDeclineFriendRequest,
   transactions = [],
   friendSummaries = [],
   unreadCount = 0,
+  isRefreshing = false,
+  onRefresh,
 }: any) {
   const [selectedPending, setSelectedPending] = useState<TransactionItem | null>(null);
   const firstName = user?.name?.trim()?.split(' ')[0] || 'there';
@@ -36,7 +48,17 @@ export default function HomeScreen({
 
   return (
     <>
-      <ScrollView style={styles.container} bounces={false} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.container}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => onRefresh && onRefresh()}
+            tintColor="#ffffff"
+          />
+        }
+      >
         <View style={styles.headerBackground}>
           <View style={styles.headerTop}>
             <View>
@@ -110,10 +132,50 @@ export default function HomeScreen({
             </TouchableOpacity>
           </View>
 
+          {incomingFriendRequests.length > 0 && (
+            <>
+              <Text style={styles.sectionTitle}>
+                Friend Requests ({incomingFriendRequests.length})
+              </Text>
+              {incomingFriendRequests.map((req: FriendRequestItem) => (
+                <View key={req.friendshipId} style={styles.friendRequestCard}>
+                  <View style={[styles.avatar, { backgroundColor: req.color }]}>
+                    <Text style={styles.avatarText}>{req.initials}</Text>
+                  </View>
+                  <View style={styles.responseDetails}>
+                    <Text style={styles.responseMainText}>
+                      <Text style={styles.boldText}>{req.name}</Text> wants to be friends
+                    </Text>
+                    <Text style={styles.responseNote}>{req.code || req.email}</Text>
+                  </View>
+                  <View style={styles.responseActions}>
+                    <TouchableOpacity
+                      style={styles.rejectBtn}
+                      onPress={() =>
+                        onDeclineFriendRequest && onDeclineFriendRequest(req.friendshipId)
+                      }
+                    >
+                      <Ionicons name="close" size={20} color="#dc3545" />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.acceptBtn}
+                      onPress={() =>
+                        onAcceptFriendRequest &&
+                        onAcceptFriendRequest(req.friendshipId, req.name)
+                      }
+                    >
+                      <Ionicons name="checkmark" size={20} color="#28a745" />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ))}
+            </>
+          )}
+
           {pendingRequests.length > 0 && (
             <>
               <Text style={styles.sectionTitle}>
-                Needs Confirmation ({pendingRequests.length})
+                Pending Transactions ({pendingRequests.length})
               </Text>
               {pendingRequests.map((req: TransactionItem) => (
                 <TouchableOpacity
@@ -361,6 +423,14 @@ const styles = StyleSheet.create({
   },
   sectionTitle: { fontSize: 18, fontWeight: 'bold', color: '#333', marginBottom: 15 },
   seeAllText: { color: '#6b4eff', fontSize: 14, fontWeight: '600' },
+  friendRequestCard: {
+    backgroundColor: '#F3F0FF',
+    borderRadius: 24,
+    padding: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
   responseCard: {
     backgroundColor: '#FFFBE6',
     borderRadius: 24,
@@ -382,8 +452,8 @@ const styles = StyleSheet.create({
   responseMainText: { fontSize: 14, color: '#666' },
   boldText: { fontWeight: 'bold', color: '#333' },
   responseAmount: { fontSize: 16, fontWeight: 'bold', color: '#28a745', marginVertical: 4 },
-  responseNote: { fontSize: 12, color: '#999' },
-  responseActions: { flexDirection: 'row', gap: 12 },
+  responseNote: { fontSize: 12, color: '#999', marginTop: 2 },
+  responseActions: { flexDirection: 'row', gap: 10 },
   rejectBtn: {
     width: 36,
     height: 36,

@@ -16,8 +16,12 @@ export default function App() {
     isAuthenticated,
     user,
     initialLoading,
+    isRefreshing,
     needsProfile,
+    schemaError,
     friends,
+    incomingFriendRequests,
+    outgoingFriendRequests,
     transactions,
     pendingRequests,
     friendSummaries,
@@ -26,6 +30,8 @@ export default function App() {
     handleRefreshData,
     handleAcceptPending,
     handleDeclinePending,
+    handleAcceptFriendRequest,
+    handleDeclineFriendRequest,
     handleMarkNotificationsRead,
     handleLoginSuccess,
     handleLogout,
@@ -47,6 +53,8 @@ export default function App() {
       setHistoryFriend(null);
     }
     setActiveTab(tab);
+    // Sync latest friend requests & transactions whenever switching tabs
+    handleRefreshData();
   };
 
   if (initialLoading) {
@@ -76,11 +84,16 @@ export default function App() {
             onNavigate={navigateToTab}
             user={user}
             pendingRequests={pendingRequests}
+            incomingFriendRequests={incomingFriendRequests}
             onAcceptPending={handleAcceptPending}
             onDeclinePending={handleDeclinePending}
+            onAcceptFriendRequest={handleAcceptFriendRequest}
+            onDeclineFriendRequest={handleDeclineFriendRequest}
             transactions={transactions}
             friendSummaries={friendSummaries}
             unreadCount={unreadCount}
+            isRefreshing={isRefreshing}
+            onRefresh={handleRefreshData}
           />
         );
       case 'Notifications':
@@ -98,6 +111,7 @@ export default function App() {
             onBack={() => setHistoryFriend(null)}
             friendSummaries={friendSummaries}
             transactions={transactions}
+            isRefreshing={isRefreshing}
             onRefresh={handleRefreshData}
             onAcceptPending={handleAcceptPending}
             onDeclinePending={handleDeclinePending}
@@ -109,6 +123,8 @@ export default function App() {
             initialWhoOwes={sendParams}
             user={user}
             friends={friends}
+            isRefreshing={isRefreshing}
+            onRefresh={handleRefreshData}
             onTransactionAdded={handleRefreshData}
             onNavigate={navigateToTab}
           />
@@ -119,7 +135,14 @@ export default function App() {
             onNavigate={navigateToTab}
             user={user}
             friends={friendSummaries}
+            incomingFriendRequests={incomingFriendRequests}
+            outgoingFriendRequests={outgoingFriendRequests}
+            schemaError={schemaError}
+            isRefreshing={isRefreshing}
+            onRefresh={handleRefreshData}
             onFriendsUpdated={handleRefreshData}
+            onAcceptFriendRequest={handleAcceptFriendRequest}
+            onDeclineFriendRequest={handleDeclineFriendRequest}
           />
         );
       case 'Profile':
@@ -137,11 +160,16 @@ export default function App() {
             onNavigate={navigateToTab}
             user={user}
             pendingRequests={pendingRequests}
+            incomingFriendRequests={incomingFriendRequests}
             onAcceptPending={handleAcceptPending}
             onDeclinePending={handleDeclinePending}
+            onAcceptFriendRequest={handleAcceptFriendRequest}
+            onDeclineFriendRequest={handleDeclineFriendRequest}
             transactions={transactions}
             friendSummaries={friendSummaries}
             unreadCount={unreadCount}
+            isRefreshing={isRefreshing}
+            onRefresh={handleRefreshData}
           />
         );
     }
@@ -151,7 +179,11 @@ export default function App() {
     <SafeAreaView style={styles.container}>
       <View style={styles.content}>{renderScreen()}</View>
       {activeTab !== 'Notifications' && (
-        <BottomTabBar activeTab={activeTab} onSelectTab={(tab) => navigateToTab(tab)} />
+        <BottomTabBar
+          activeTab={activeTab}
+          onSelectTab={(tab) => navigateToTab(tab)}
+          friendsBadgeCount={incomingFriendRequests.length}
+        />
       )}
     </SafeAreaView>
   );

@@ -4,6 +4,7 @@ import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native
 interface BottomTabBarProps {
   activeTab: string;
   onSelectTab: (tabName: string) => void;
+  friendsBadgeCount?: number;
 }
 
 const TABS = [
@@ -14,7 +15,11 @@ const TABS = [
   { name: 'Profile', icon: 'person-outline' },
 ];
 
-export default function BottomTabBar({ activeTab, onSelectTab }: BottomTabBarProps) {
+export default function BottomTabBar({
+  activeTab,
+  onSelectTab,
+  friendsBadgeCount = 0,
+}: BottomTabBarProps) {
   return (
     <View style={styles.tabBar}>
       {TABS.map((tab) => (
@@ -30,11 +35,18 @@ export default function BottomTabBar({ activeTab, onSelectTab }: BottomTabBarPro
             </View>
           ) : (
             <View style={styles.regularTab}>
-              <Ionicons
-                name={tab.icon as any}
-                size={24}
-                color={activeTab === tab.name ? '#6b4eff' : '#999'}
-              />
+              <View>
+                <Ionicons
+                  name={tab.icon as any}
+                  size={24}
+                  color={activeTab === tab.name ? '#6b4eff' : '#999'}
+                />
+                {tab.name === 'Friends' && friendsBadgeCount > 0 && (
+                  <View style={styles.badge}>
+                    <Text style={styles.badgeText}>{friendsBadgeCount}</Text>
+                  </View>
+                )}
+              </View>
               <Text
                 style={[
                   styles.tabText,
@@ -65,6 +77,19 @@ const styles = StyleSheet.create({
   tabItem: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   regularTab: { alignItems: 'center' },
   tabText: { fontSize: 10, marginTop: 4, fontWeight: '500' },
+  badge: {
+    position: 'absolute',
+    top: -4,
+    right: -8,
+    backgroundColor: '#ff4d4d',
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 3,
+  },
+  badgeText: { color: 'white', fontSize: 9, fontWeight: 'bold' },
   centerButton: {
     width: 56,
     height: 56,

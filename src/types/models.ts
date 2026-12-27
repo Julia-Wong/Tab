@@ -5,6 +5,18 @@ export interface UserProfile {
   friend_code: string;
 }
 
+export interface FriendRequestItem {
+  friendshipId: string;
+  userId: string;
+  name: string;
+  email: string;
+  code: string;
+  initials: string;
+  color: string;
+  direction: 'incoming' | 'outgoing';
+  createdAt?: string;
+}
+
 export interface TransactionItem {
   id: string;
   payerId: string;

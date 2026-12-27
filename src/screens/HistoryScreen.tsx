@@ -1,6 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import {
+  Alert,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import SettleUpModal from '../components/SettleUpModal';
 import { createSettlementTransaction } from '../services/api';
 import { supabase } from '../services/supabase';
@@ -11,6 +19,7 @@ export default function HistoryScreen({
   onBack,
   friendSummaries = [],
   transactions = [],
+  isRefreshing = false,
   onRefresh,
   onAcceptPending,
   onDeclinePending,
@@ -79,7 +88,17 @@ export default function HistoryScreen({
 
   if (!selectedFriend) {
     return (
-      <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.container}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => onRefresh && onRefresh()}
+            tintColor="#6b4eff"
+          />
+        }
+      >
         <View style={styles.header}>
           <Text style={styles.title}>Transactions</Text>
           <Text style={styles.subtitle}>Tap a friend to see your full history & settle up</Text>
@@ -90,7 +109,7 @@ export default function HistoryScreen({
             <View style={styles.emptyCard}>
               <Text style={styles.emptyTitle}>No transaction history yet</Text>
               <Text style={styles.emptySubtitle}>
-                Add a friend or head to the Send tab to log your first shared expense.
+                Add a friend and wait for them to accept before logging shared expenses.
               </Text>
             </View>
           ) : (
@@ -150,7 +169,17 @@ export default function HistoryScreen({
 
   return (
     <>
-      <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        style={styles.container}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={isRefreshing}
+            onRefresh={() => onRefresh && onRefresh()}
+            tintColor="#6b4eff"
+          />
+        }
+      >
         <View style={styles.friendHeader}>
           <TouchableOpacity style={styles.backBtn} onPress={handleBack}>
             <Ionicons name="chevron-back" size={20} color="#6b4eff" />

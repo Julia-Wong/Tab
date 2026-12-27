@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert } from 'react-native';
 import {
-    confirmTransactionById,
-    deleteTransactionById,
-    ensureAndFetchUserProfile,
-    fetchUserAppData,
+  acceptFriendRequest,
+  confirmTransactionById,
+  declineOrCancelFriendRequest,
+  deleteTransactionById,
+  ensureAndFetchUserProfile,
+  fetchUserAppData,
 } from '../services/api';
 import { supabase } from '../services/supabase';
-import { FriendSummary, NotificationItem, TransactionItem, UserProfile } from '../types/models';
+import {
+  FriendRequestItem,
+  FriendSummary,
+  NotificationItem,
+  TransactionItem,
+  UserProfile,
+} from '../types/models';
 
 export function useAppData() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -18,11 +26,15 @@ export function useAppData() {
     friend_code: '',
   });
   const [initialLoading, setInitialLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [needsProfile, setNeedsProfile] = useState(false);
+  const [schemaError, setSchemaError] = useState<string | null>(null);
 
   const isInSignupFlowRef = useRef(false);
 
   const [friends, setFriends] = useState<FriendSummary[]>([]);
+  const [incomingFriendRequests, setIncomingFriendRequests] = useState<FriendRequestItem[]>([]);
+  const [outgoingFriendRequests, setOutgoingFriendRequests] = useState<FriendRequestItem[]>([]);
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
   const [pendingRequests, setPendingRequests] = useState<TransactionItem[]>([]);
   const [friendSummaries, setFriendSummaries] = useState<FriendSummary[]>([]);
@@ -37,7 +49,10 @@ export function useAppData() {
       setPendingRequests(result.pendingRequests);
       setFriendSummaries(result.friendSummaries);
       setFriends(result.friendSummaries);
+      setIncomingFriendRequests(result.incomingFriendRequests);
+      setOutgoingFriendRequests(result.outgoingFriendRequests);
       setNotifications(result.liveNotifications);
+      setSchemaError(result.schemaError);
     },
     [readNotificationIds]
   );
@@ -100,6 +115,9 @@ export function useAppData() {
         setTransactions([]);
         setFriends([]);
         setFriendSummaries([]);
+        setIncomingFriendRequests([]);
+        setOutgoingFriendRequests([]);
+        setSchemaError(null);
         return;
       }
       setTimeout(() => {
@@ -115,11 +133,15 @@ export function useAppData() {
     };
   }, [loadAppData]);
 
-  const handleRefreshData = async () => {
-    if (user.id) {
+  const handleRefreshData = useCallback(async () => {
+    if (!user.id) return;
+    setIsRefreshing(true);
+    try {
       await loadAppData(user.id);
+    } finally {
+      setIsRefreshing(false);
     }
-  };
+  }, [user.id, loadAppData]);
 
   const handleAcceptPending = async (txId: string) => {
     const { error } = await confirmTransactionById(txId);
@@ -134,6 +156,25 @@ export function useAppData() {
     const { error } = await deleteTransactionById(txId);
     if (error) {
       Alert.alert('Error', 'Could not decline request: ' + error.message);
+      return;
+    }
+    await handleRefreshData();
+  };
+
+  const handleAcceptFriendRequest = async (friendshipId: string, friendName: string) => {
+    const { error } = await acceptFriendRequest(friendshipId);
+    if (error) {
+      Alert.alert('Error', 'Could not accept friend request: ' + error.message);
+      return;
+    }
+    Alert.alert('Friend Added!', `You and ${friendName} are now friends and can log transactions!`);
+    await handleRefreshData();
+  };
+
+  const handleDeclineFriendRequest = async (friendshipId: string) => {
+    const { error } = await declineOrCancelFriendRequest(friendshipId);
+    if (error) {
+      Alert.alert('Error', 'Could not remove friend request: ' + error.message);
       return;
     }
     await handleRefreshData();
@@ -162,6 +203,9 @@ export function useAppData() {
     setTransactions([]);
     setFriends([]);
     setFriendSummaries([]);
+    setIncomingFriendRequests([]);
+    setOutgoingFriendRequests([]);
+    setSchemaError(null);
   };
 
   const setSignupFlowActive = (inFlow: boolean) => {
@@ -172,8 +216,12 @@ export function useAppData() {
     isAuthenticated,
     user,
     initialLoading,
+    isRefreshing,
     needsProfile,
+    schemaError,
     friends,
+    incomingFriendRequests,
+    outgoingFriendRequests,
     transactions,
     pendingRequests,
     friendSummaries,
@@ -182,6 +230,8 @@ export function useAppData() {
     handleRefreshData,
     handleAcceptPending,
     handleDeclinePending,
+    handleAcceptFriendRequest,
+    handleDeclineFriendRequest,
     handleMarkNotificationsRead,
     handleLoginSuccess,
     handleLogout,

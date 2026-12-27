@@ -1,12 +1,47 @@
-import { UserProfile } from '../types/models';
+import { FriendRequestItem, UserProfile } from '../types/models';
 import {
   buildTransactionsAndSummaries,
   formatFriendCodeDisplay,
   getAvatarColor,
   getInitials,
-  normalizeFriendCodeCore
+  normalizeFriendCodeCore,
 } from '../utils/formatters';
 import { supabase } from './supabase';
+
+export const FRIENDSHIPS_SETUP_SQL = `create table if not exists public.friendships (
+  id uuid default gen_random_uuid() primary key,
+  user_id uuid not null references public.users(id) on delete cascade,
+  friend_id uuid not null references public.users(id) on delete cascade,
+  status text not null default 'pending',
+  created_at timestamptz default now(),
+  unique(user_id, friend_id)
+);
+
+alter table public.friendships
+  add column if not exists status text not null default 'pending';
+
+alter table public.users disable row level security;
+alter table public.friendships disable row level security;
+alter table public.transactions disable row level security;
+
+grant usage on schema public to anon, authenticated;
+grant all on table public.users to anon, authenticated;
+grant all on table public.friendships to anon, authenticated;
+grant all on table public.transactions to anon, authenticated;
+
+notify pgrst, 'reload schema';`;
+
+const isMissingFriendshipsTableError = (errorMessage?: string): boolean => {
+  if (!errorMessage) return false;
+  const lower = errorMessage.toLowerCase();
+  return (
+    (lower.includes('friendships') &&
+      (lower.includes('schema cache') ||
+        lower.includes('does not exist') ||
+        lower.includes('could not find'))) ||
+    (lower.includes('column') && lower.includes('status'))
+  );
+};
 
 const deriveCodeFromId = (uid: string): string => {
   const clean = (uid || '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
@@ -75,18 +110,41 @@ export const ensureAndFetchUserProfile = async (authUser: any): Promise<UserProf
 export const fetchUserAppData = async (userId: string, readNotificationIds: string[]) => {
   const { data: friendshipRows, error: friendsErr } = await supabase
     .from('friendships')
-    .select('user_id, friend_id')
-    .or(`user_id.eq.${userId},friend_id.eq.${userId}`);
+    .select('id, user_id, friend_id, status, created_at')
+    .or(`user_id.eq.${userId},friend_id.eq.${userId}`)
+    .order('created_at', { ascending: false });
 
+  let schemaError: string | null = null;
   if (friendsErr) {
     console.log('Error loading friendships:', friendsErr.message);
+    if (isMissingFriendshipsTableError(friendsErr.message)) {
+      schemaError = friendsErr.message;
+    }
   }
 
-  const friendIdSet = new Set<string>();
+  const acceptedFriendIdSet = new Set<string>();
+  const allRelatedUserIdSet = new Set<string>();
+
+  const pendingIncomingRows: any[] = [];
+  const pendingOutgoingRows: any[] = [];
+
   if (friendshipRows) {
     friendshipRows.forEach((row: any) => {
-      if (row.user_id && row.user_id !== userId) friendIdSet.add(row.user_id);
-      if (row.friend_id && row.friend_id !== userId) friendIdSet.add(row.friend_id);
+      const otherId = row.user_id === userId ? row.friend_id : row.user_id;
+      if (!otherId || otherId === userId) return;
+
+      allRelatedUserIdSet.add(otherId);
+      const rowStatus = (row.status || 'pending').toLowerCase();
+
+      if (rowStatus === 'accepted') {
+        acceptedFriendIdSet.add(otherId);
+      } else if (rowStatus === 'pending') {
+        if (row.friend_id === userId) {
+          pendingIncomingRows.push({ ...row, otherId });
+        } else if (row.user_id === userId) {
+          pendingOutgoingRows.push({ ...row, otherId });
+        }
+      }
     });
   }
 
@@ -104,17 +162,19 @@ export const fetchUserAppData = async (userId: string, readNotificationIds: stri
 
   validTxRows.forEach((tx: any) => {
     const otherId = tx.payer_id === userId ? tx.payee_id : tx.payer_id;
-    if (otherId && otherId !== userId) friendIdSet.add(otherId);
+    if (otherId && otherId !== userId) {
+      allRelatedUserIdSet.add(otherId);
+    }
   });
 
-  const allOtherIds = Array.from(friendIdSet);
+  const allProfileIds = Array.from(allRelatedUserIdSet);
   const userMap: Record<string, any> = {};
 
-  if (allOtherIds.length > 0) {
+  if (allProfileIds.length > 0) {
     const { data: userProfiles, error: profilesErr } = await supabase
       .from('users')
       .select('id, name, email, friend_code')
-      .in('id', allOtherIds);
+      .in('id', allProfileIds);
 
     if (profilesErr) {
       console.log('Error loading friend profiles:', profilesErr.message);
@@ -137,13 +197,55 @@ export const fetchUserAppData = async (userId: string, readNotificationIds: stri
     }
   }
 
-  return buildTransactionsAndSummaries(
+  const formatRequestItem = (
+    row: any,
+    direction: 'incoming' | 'outgoing'
+  ): FriendRequestItem => {
+    const profile = userMap[row.otherId] || {
+      id: row.otherId,
+      name: 'User',
+      email: '',
+      code: '',
+      initials: '??',
+      color: '#6b4eff',
+    };
+    return {
+      friendshipId: row.id,
+      userId: row.otherId,
+      name: profile.name,
+      email: profile.email,
+      code: profile.code,
+      initials: profile.initials,
+      color: profile.color,
+      direction,
+      createdAt: row.created_at,
+    };
+  };
+
+  const incomingFriendRequests = pendingIncomingRows.map((row) =>
+    formatRequestItem(row, 'incoming')
+  );
+  const outgoingFriendRequests = pendingOutgoingRows.map((row) =>
+    formatRequestItem(row, 'outgoing')
+  );
+
+  const acceptedFriendIds = Array.from(acceptedFriendIdSet);
+
+  const built = buildTransactionsAndSummaries(
     userId,
-    allOtherIds,
+    acceptedFriendIds,
     userMap,
     validTxRows,
-    readNotificationIds
+    readNotificationIds,
+    incomingFriendRequests
   );
+
+  return {
+    ...built,
+    incomingFriendRequests,
+    outgoingFriendRequests,
+    schemaError,
+  };
 };
 
 export const confirmTransactionById = async (txId: string) => {
@@ -163,17 +265,29 @@ export const createPendingTransaction = async (params: {
   amount: number;
   description: string;
 }) => {
-  if (params.user?.id && params.user?.name) {
-    const payload: Record<string, any> = {
-      id: params.user.id,
-      name: params.user.name,
-      email: params.user.email || '',
+  // Enforce that an ACCEPTED friendship exists between both accounts before logging any transaction
+  const { data: acceptedRows, error: checkErr } = await supabase
+    .from('friendships')
+    .select('id, status')
+    .or(
+      `and(user_id.eq.${params.myUserId},friend_id.eq.${params.friendId}),and(user_id.eq.${params.friendId},friend_id.eq.${params.myUserId})`
+    );
+
+  if (checkErr) {
+    return { error: { message: checkErr.message } };
+  }
+
+  const hasAcceptedFriendship = (acceptedRows || []).some(
+    (row: any) => (row.status || '').toLowerCase() === 'accepted'
+  );
+
+  if (!hasAcceptedFriendship) {
+    return {
+      error: {
+        message:
+          'You can only log transactions with accepted friends. Send a friend request and wait for them to accept first.',
+      },
     };
-    const cleanCode = formatFriendCodeDisplay(params.user.friend_code);
-    if (cleanCode) {
-      payload.friend_code = cleanCode;
-    }
-    await supabase.from('users').upsert([payload], { onConflict: 'id' });
   }
 
   const { error } = await supabase.from('transactions').insert([
@@ -188,19 +302,6 @@ export const createPendingTransaction = async (params: {
 
   if (error) {
     return { error };
-  }
-
-  const { data: existingFriendship } = await supabase
-    .from('friendships')
-    .select('id')
-    .or(
-      `and(user_id.eq.${params.myUserId},friend_id.eq.${params.friendId}),and(user_id.eq.${params.friendId},friend_id.eq.${params.myUserId})`
-    );
-
-  if (!existingFriendship || existingFriendship.length === 0) {
-    await supabase
-      .from('friendships')
-      .insert([{ user_id: params.myUserId, friend_id: params.friendId }]);
   }
 
   return { error: null };
@@ -222,57 +323,6 @@ export const createSettlementTransaction = async (params: {
   ]);
 };
 
-export const fetchFallbackUsers = async (currentUid: string) => {
-  const { data } = await supabase
-    .from('users')
-    .select('id, name, email, friend_code')
-    .neq('id', currentUid);
-
-  if (!data) return [];
-
-  return data.map((u: any) => {
-    const displayCode =
-      formatFriendCodeDisplay(u.friend_code) || deriveCodeFromId(u.id);
-    return {
-      id: u.id,
-      initials: getInitials(u.name || 'User'),
-      name: u.name || 'User',
-      email: u.email || '',
-      handle: u.email ? `@${u.email.split('@')[0]}` : displayCode || '@user',
-      color: getAvatarColor(u.id || u.name),
-      code: displayCode,
-    };
-  });
-};
-
-export const fetchDiscoverableUsers = async (currentUid: string) => {
-  const { data, error } = await supabase
-    .from('users')
-    .select('id, name, email, friend_code')
-    .neq('id', currentUid);
-
-  if (error || !data) return [];
-
-  const results = [];
-  for (const u of data) {
-    let displayCode = formatFriendCodeDisplay(u.friend_code);
-    if (!displayCode) {
-      displayCode = deriveCodeFromId(u.id);
-      await supabase.from('users').update({ friend_code: displayCode }).eq('id', u.id);
-    }
-    results.push({
-      id: u.id,
-      initials: getInitials(u.name || 'User'),
-      name: u.name || 'User',
-      email: u.email || '',
-      handle: u.email ? `@${u.email.split('@')[0]}` : displayCode,
-      color: getAvatarColor(u.id || u.name),
-      code: displayCode,
-    });
-  }
-  return results;
-};
-
 export const fetchUserFriendCode = async (userId: string): Promise<string | null> => {
   const { data } = await supabase
     .from('users')
@@ -286,7 +336,7 @@ export const fetchUserFriendCode = async (userId: string): Promise<string | null
   return null;
 };
 
-export const addFriendByCode = async (params: {
+export const sendFriendRequestByCode = async (params: {
   myUserId?: string | null;
   user?: UserProfile;
   myFriendCode?: string;
@@ -344,14 +394,14 @@ export const addFriendByCode = async (params: {
     };
   }
 
-  // Check if user entered their own friend code
+  // Prevent adding yourself
   const myOwnCore = normalizeFriendCodeCore(
     myRow?.friend_code || params.myFriendCode || params.user?.friend_code || ''
   );
   if (myOwnCore && targetCore === myOwnCore) {
     return {
       status: 'self' as const,
-      message: "You can't add yourself as a friend.",
+      message: "You can't send a friend request to yourself.",
     };
   }
 
@@ -367,7 +417,7 @@ export const addFriendByCode = async (params: {
     matchedFriend = rpcRows[0];
   }
 
-  // Strategy B: Query all visible users in public.users and match by Friend Code, derived ID code, Email, or Name
+  // Strategy B: Query visible users in public.users and match by Friend Code, Email, or Name
   if (!matchedFriend) {
     const { data: allVisibleUsers, error: scanError } = await supabase
       .from('users')
@@ -381,7 +431,6 @@ export const addFriendByCode = async (params: {
     }
 
     if (allVisibleUsers && allVisibleUsers.length > 0) {
-      // Backfill any user row that has a null friend_code so it can be matched
       for (const u of allVisibleUsers) {
         if (!u.friend_code) {
           const generated = deriveCodeFromId(u.id);
@@ -410,20 +459,19 @@ export const addFriendByCode = async (params: {
         matchedFriend = found;
       } else {
         const otherUsers = allVisibleUsers.filter((u: any) => u.id !== currentUserId);
-
         if (otherUsers.length === 0) {
           return {
-            status: 'rls_blocked' as const,
+            status: 'missing_table' as const,
             message:
-              'Supabase is only returning your own row from public.users because Row Level Security (RLS) is enabled on your users table.\n\nTo fix this in 10 seconds:\n1. Open supabase.com -> SQL Editor\n2. Tap "Copy SQL Fix" below, paste it into the SQL Editor, and click Run.',
+              'Supabase Row Level Security (RLS) is hiding other accounts in public.users. Tap "Copy Setup SQL" and run it in your Supabase SQL Editor.',
           };
         }
       }
     } else {
       return {
-        status: 'rls_blocked' as const,
+        status: 'missing_table' as const,
         message:
-          'Supabase returned 0 rows from public.users because Row Level Security (RLS) is blocking read access.\n\nTap "Copy SQL Fix" below and run the 3 lines in your Supabase SQL Editor.',
+          'Supabase returned 0 rows from public.users. Tap "Copy Setup SQL" and run it in your Supabase SQL Editor.',
       };
     }
   }
@@ -431,45 +479,109 @@ export const addFriendByCode = async (params: {
   if (!matchedFriend) {
     return {
       status: 'not_found' as const,
-      message: `No user found matching "${rawSearchInput}". Check the code or select them from the directory below.`,
+      message: `No account found matching "${rawSearchInput}". Double-check the friend code or email.`,
     };
   }
 
   if (matchedFriend.id === currentUserId) {
     return {
       status: 'self' as const,
-      message: "You can't add yourself as a friend.",
+      message: "You can't send a friend request to yourself.",
     };
   }
 
-  // 3. Check if friendship already exists in either direction
-  const { data: existingRows } = await supabase
+  // 3. Check existing friendship or pending request in either direction
+  const { data: existingRows, error: checkErr } = await supabase
     .from('friendships')
-    .select('id')
+    .select('id, user_id, friend_id, status')
     .or(
       `and(user_id.eq.${currentUserId},friend_id.eq.${matchedFriend.id}),and(user_id.eq.${matchedFriend.id},friend_id.eq.${currentUserId})`
     );
 
+  if (checkErr) {
+    if (isMissingFriendshipsTableError(checkErr.message)) {
+      return {
+        status: 'missing_table' as const,
+        message:
+          'The public.friendships table (or its status column) was not found in your Supabase schema cache.\n\nTap "Copy Setup SQL", paste it into Supabase -> SQL Editor, and click Run.',
+      };
+    }
+    return { status: 'error' as const, message: checkErr.message };
+  }
+
   if (existingRows && existingRows.length > 0) {
+    const existing = existingRows[0];
+    const existingStatus = (existing.status || 'pending').toLowerCase();
+
+    if (existingStatus === 'accepted') {
+      return {
+        status: 'already_friends' as const,
+        friendName: matchedFriend.name,
+        message: `You and ${matchedFriend.name} are already friends!`,
+      };
+    }
+
+    // If the other person already sent YOU a pending request, accept it automatically
+    if (existing.user_id === matchedFriend.id && existing.friend_id === currentUserId) {
+      const { error: acceptErr } = await supabase
+        .from('friendships')
+        .update({ status: 'accepted' })
+        .eq('id', existing.id);
+
+      if (acceptErr) {
+        return { status: 'error' as const, message: acceptErr.message };
+      }
+
+      return {
+        status: 'auto_accepted' as const,
+        friendName: matchedFriend.name,
+        message: `${matchedFriend.name} had already sent you a request — you are now friends!`,
+      };
+    }
+
     return {
-      status: 'already_friends' as const,
+      status: 'already_sent' as const,
       friendName: matchedFriend.name,
-      message: `${matchedFriend.name} is already in your friends list!`,
+      message: `You already sent a pending friend request to ${matchedFriend.name}.`,
     };
   }
 
-  // 4. Insert the friendship link
+  // 4. Insert a new PENDING friend request
   const { error: insertError } = await supabase
     .from('friendships')
-    .insert([{ user_id: currentUserId, friend_id: matchedFriend.id }]);
+    .insert([
+      {
+        user_id: currentUserId,
+        friend_id: matchedFriend.id,
+        status: 'pending',
+      },
+    ]);
 
   if (insertError) {
+    if (isMissingFriendshipsTableError(insertError.message)) {
+      return {
+        status: 'missing_table' as const,
+        message:
+          'The public.friendships table (or its status column) was not found in your Supabase schema cache.\n\nTap "Copy Setup SQL", paste it into Supabase -> SQL Editor, and click Run.',
+      };
+    }
     return { status: 'error' as const, message: insertError.message };
   }
 
   return {
-    status: 'added' as const,
+    status: 'request_sent' as const,
     friendName: matchedFriend.name,
-    message: `You and ${matchedFriend.name} are now connected.`,
+    message: `Friend request sent to ${matchedFriend.name}! They can now accept or decline it in their Friends tab.`,
   };
+};
+
+export const acceptFriendRequest = async (friendshipId: string) => {
+  return await supabase
+    .from('friendships')
+    .update({ status: 'accepted' })
+    .eq('id', friendshipId);
+};
+
+export const declineOrCancelFriendRequest = async (friendshipId: string) => {
+  return await supabase.from('friendships').delete().eq('id', friendshipId);
 };
