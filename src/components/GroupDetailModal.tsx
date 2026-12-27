@@ -12,7 +12,7 @@ interface GroupDetailModalProps {
     groupId: string,
     groupName: string,
     transfer: OptimizedTransfer
-  ) => Promise<boolean | { ok: boolean; error?: string }>;
+  ) => Promise<boolean | { ok: boolean; status?: 'completed' | 'pending'; error?: string }>;
   onDeleteGroup: (groupId: string) => Promise<boolean>;
   onLeaveGroup: (groupId: string) => Promise<boolean>;
 }
@@ -76,6 +76,8 @@ export default function GroupDetailModal({
     try {
       const rawResult = await onSettleTransfer(group.id, group.name, transfer);
       const ok = typeof rawResult === 'boolean' ? rawResult : Boolean(rawResult?.ok);
+      const resultStatus =
+        typeof rawResult === 'object' && rawResult !== null ? rawResult.status : 'completed';
       const errorMsg =
         typeof rawResult === 'object' && rawResult !== null ? rawResult.error : undefined;
 
@@ -83,7 +85,10 @@ export default function GroupDetailModal({
         setConfirmingTransferId(null);
         setStatusBanner({
           type: 'success',
-          text: `Recorded $${transfer.amount.toFixed(2)} paid from ${transfer.fromUser.name} to ${transfer.toUser.name}!`,
+          text:
+            resultStatus === 'pending'
+              ? `Payment marked sent! Waiting for ${transfer.toUser.name} to confirm receipt.`
+              : `Recorded $${transfer.amount.toFixed(2)} received from ${transfer.fromUser.name}!`,
         });
       } else {
         setStatusBanner({
@@ -129,7 +134,12 @@ export default function GroupDetailModal({
           <View style={styles.modalHeader}>
             <View style={{ flex: 1 }}>
               <Text style={styles.modalTitle}>{group.name}</Text>
-              <Text style={styles.memberCount}>{group.members.length} members in this group</Text>
+              <Text style={styles.memberCount}>
+                {group.members.length} accepted {group.members.length === 1 ? 'member' : 'members'}
+                {group.pendingMembers.length > 0
+                  ? ` · ${group.pendingMembers.length} pending`
+                  : ''}
+              </Text>
             </View>
             <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
               <Ionicons name="close" size={20} color="#666" />
@@ -195,9 +205,9 @@ export default function GroupDetailModal({
               <View style={styles.section}>
                 <Text style={styles.sectionLabel}>OPTIMIZED E-TRANSFERS</Text>
                 {group.optimizedTransfers.map((transfer) => {
-                  const isParticipant =
-                    transfer.fromUser.id === currentUserId ||
-                    transfer.toUser.id === currentUserId;
+                  const isReceiver = transfer.toUser.id === currentUserId;
+                  const isPayer = transfer.fromUser.id === currentUserId;
+                  const isParticipant = isReceiver || isPayer;
                   const isConfirming = confirmingTransferId === transfer.id;
                   const isBusy = settlingId === transfer.id;
 
@@ -207,15 +217,11 @@ export default function GroupDetailModal({
                         <View style={styles.transferPeople}>
                           <Text style={styles.transferText}>
                             <Text style={styles.boldName}>
-                              {transfer.fromUser.id === currentUserId
-                                ? 'You'
-                                : transfer.fromUser.name}
+                              {isPayer ? 'You' : transfer.fromUser.name}
                             </Text>
                             {'  →  '}
                             <Text style={styles.boldName}>
-                              {transfer.toUser.id === currentUserId
-                                ? 'You'
-                                : transfer.toUser.name}
+                              {isReceiver ? 'You' : transfer.toUser.name}
                             </Text>
                           </Text>
                           <TouchableOpacity
@@ -240,9 +246,9 @@ export default function GroupDetailModal({
                         isConfirming ? (
                           <View style={styles.inlineConfirmBox}>
                             <Text style={styles.inlineConfirmText}>
-                              Record ${transfer.amount.toFixed(2)} paid between{' '}
-                              {transfer.fromUser.name.split(' ')[0]} and{' '}
-                              {transfer.toUser.name.split(' ')[0]}?
+                              {isReceiver
+                                ? `Confirm you received $${transfer.amount.toFixed(2)} from ${transfer.fromUser.name.split(' ')[0]}?`
+                                : `Mark $${transfer.amount.toFixed(2)} sent to ${transfer.toUser.name.split(' ')[0]}? They will confirm receipt.`}
                             </Text>
                             <View style={styles.inlineConfirmRow}>
                               <TouchableOpacity
@@ -264,7 +270,11 @@ export default function GroupDetailModal({
                                   style={{ marginRight: 5 }}
                                 />
                                 <Text style={styles.inlineConfirmBtnText}>
-                                  {isBusy ? 'Recording...' : 'Confirm Paid'}
+                                  {isBusy
+                                    ? 'Recording...'
+                                    : isReceiver
+                                    ? 'Confirm Received'
+                                    : 'Confirm Sent'}
                                 </Text>
                               </TouchableOpacity>
                             </View>
@@ -284,7 +294,9 @@ export default function GroupDetailModal({
                               style={{ marginRight: 6 }}
                             />
                             <Text style={styles.settleBtnText}>
-                              Mark Paid · ${transfer.amount.toFixed(2)}
+                              {isReceiver
+                                ? `Confirm Received · $${transfer.amount.toFixed(2)}`
+                                : `I Sent Payment · $${transfer.amount.toFixed(2)}`}
                             </Text>
                           </TouchableOpacity>
                         )
@@ -338,6 +350,25 @@ export default function GroupDetailModal({
                 })}
               </View>
             </View>
+
+            {group.pendingMembers.length > 0 && (
+              <View style={styles.section}>
+                <Text style={styles.sectionLabel}>AWAITING INVITE ACCEPTANCE</Text>
+                <View style={styles.membersCard}>
+                  {group.pendingMembers.map((member) => (
+                    <View key={member.id} style={styles.memberRow}>
+                      <View style={[styles.avatar, { backgroundColor: member.color, opacity: 0.7 }]}>
+                        <Text style={styles.avatarText}>{member.initials}</Text>
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.memberName}>{member.name}</Text>
+                        <Text style={styles.pendingInviteNote}>Invited · not included yet</Text>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              </View>
+            )}
 
             {confirmingDanger ? (
               <View style={styles.dangerConfirmBox}>
@@ -564,6 +595,7 @@ const styles = StyleSheet.create({
   avatarText: { color: 'white', fontWeight: 'bold', fontSize: 14 },
   memberName: { fontSize: 15, fontWeight: '600', color: '#333' },
   memberCode: { fontSize: 12, color: '#999' },
+  pendingInviteNote: { fontSize: 12, color: '#F5A623' },
   memberBalance: { fontSize: 15, fontWeight: 'bold' },
   dangerBtn: {
     flexDirection: 'row',

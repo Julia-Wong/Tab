@@ -12,15 +12,12 @@ import {
 } from 'react-native';
 import CreateGroupModal from '../components/CreateGroupModal';
 import GroupDetailModal from '../components/GroupDetailModal';
-import {
-  SECURE_RLS_AND_GROUPS_SQL,
-  fetchUserFriendCode,
-  sendFriendRequestByCode,
-} from '../services/api';
+import { fetchUserFriendCode, sendFriendRequestByCode } from '../services/api';
 import { supabase } from '../services/supabase';
 import {
   FriendRequestItem,
   FriendSummary,
+  GroupInviteItem,
   GroupSummary,
   OptimizedTransfer,
 } from '../types/models';
@@ -32,6 +29,7 @@ export default function FriendsScreen({
   user,
   friends = [],
   groups = [],
+  groupInvites = [],
   incomingFriendRequests = [],
   outgoingFriendRequests = [],
   schemaError = null,
@@ -40,6 +38,8 @@ export default function FriendsScreen({
   onFriendsUpdated,
   onAcceptFriendRequest,
   onDeclineFriendRequest,
+  onAcceptGroupInvite,
+  onDeclineGroupInvite,
   onCreateGroup,
   onDeleteGroup,
   onLeaveGroup,
@@ -92,18 +92,6 @@ export default function FriendsScreen({
       showAlert('Copied!', `Copied ${myFriendCode} to clipboard.`);
     } catch {
       showAlert('Error', 'Could not copy your friend code.');
-    }
-  };
-
-  const handleCopySetupSql = async () => {
-    try {
-      await Clipboard.setStringAsync(SECURE_RLS_AND_GROUPS_SQL);
-      showAlert(
-        'SQL Copied!',
-        'Open supabase.com -> SQL Editor -> New Query, paste the SQL, and click Run.'
-      );
-    } catch {
-      showAlert('Error', 'Could not copy SQL.');
     }
   };
 
@@ -211,7 +199,8 @@ export default function FriendsScreen({
             onPress={() => setSegment('groups')}
           >
             <Text style={[styles.segmentText, segment === 'groups' && styles.segmentTextActive]}>
-              Groups ({groups.length})
+              Groups ({groups.length}
+              {groupInvites.length > 0 ? ` · ${groupInvites.length} new` : ''})
             </Text>
           </TouchableOpacity>
         </View>
@@ -232,14 +221,11 @@ export default function FriendsScreen({
         <View style={styles.content}>
           {schemaError && (
             <View style={styles.schemaWarningCard}>
-              <Text style={styles.schemaWarningTitle}>Supabase SQL Setup Needed</Text>
+              <Text style={styles.schemaWarningTitle}>Supabase SQL Update Needed</Text>
               <Text style={styles.schemaWarningText}>
-                One or more database tables/functions are missing in Supabase ({schemaError}). Run
-                the RLS & Groups SQL script in your Supabase SQL Editor, then tap Refresh.
+                Database function or column missing ({schemaError}). Run the Security Migration SQL
+                in your Supabase SQL Editor, then tap Refresh.
               </Text>
-              <TouchableOpacity style={styles.copySqlBtn} onPress={handleCopySetupSql}>
-                <Text style={styles.copySqlBtnText}>Copy Quick Check SQL</Text>
-              </TouchableOpacity>
             </View>
           )}
 
@@ -299,7 +285,7 @@ export default function FriendsScreen({
                         </View>
                         <View style={styles.friendInfo}>
                           <Text style={styles.friendName}>{req.name}</Text>
-                          <Text style={styles.friendHandle}>{req.code || req.email}</Text>
+                          <Text style={styles.friendHandle}>{req.code}</Text>
                         </View>
                         <View style={styles.requestActionRow}>
                           <TouchableOpacity
@@ -406,18 +392,58 @@ export default function FriendsScreen({
                 <View style={{ flex: 1 }}>
                   <Text style={styles.createGroupTitle}>Create a Friend Group</Text>
                   <Text style={styles.createGroupSub}>
-                    Minimize e-transfers among a chosen group using our greedy algorithm
+                    Invite accepted friends to simplify e-transfers with our greedy algorithm
                   </Text>
                 </View>
                 <Ionicons name="chevron-forward" size={20} color="#6b4eff" />
               </TouchableOpacity>
+
+              {groupInvites.length > 0 && (
+                <View style={styles.requestsSection}>
+                  <Text style={styles.sectionLabel}>
+                    GROUP INVITATIONS ({groupInvites.length})
+                  </Text>
+                  <View style={styles.friendsList}>
+                    {groupInvites.map((inv: GroupInviteItem) => (
+                      <View key={inv.groupId} style={styles.friendItem}>
+                        <View style={[styles.avatar, { backgroundColor: inv.creatorColor }]}>
+                          <Text style={styles.avatarText}>{inv.creatorInitials}</Text>
+                        </View>
+                        <View style={styles.friendInfo}>
+                          <Text style={styles.friendName}>{inv.groupName}</Text>
+                          <Text style={styles.friendHandle}>Invited by {inv.creatorName}</Text>
+                        </View>
+                        <View style={styles.requestActionRow}>
+                          <TouchableOpacity
+                            style={styles.declineReqBtn}
+                            onPress={() =>
+                              onDeclineGroupInvite && onDeclineGroupInvite(inv.groupId)
+                            }
+                          >
+                            <Ionicons name="close" size={18} color="#dc3545" />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={styles.acceptReqBtn}
+                            onPress={() =>
+                              onAcceptGroupInvite &&
+                              onAcceptGroupInvite(inv.groupId, inv.groupName)
+                            }
+                          >
+                            <Text style={styles.acceptReqBtnText}>Join</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              )}
 
               <View style={styles.listSection}>
                 <Text style={styles.sectionLabel}>YOUR GROUPS ({filteredGroups.length})</Text>
                 {filteredGroups.length === 0 ? (
                   <View style={styles.friendsList}>
                     <Text style={styles.emptyText}>
-                      No friend groups yet. Tap "Create a Friend Group" above to group accepted
+                      No friend groups yet. Tap "Create a Friend Group" above to invite accepted
                       friends and simplify debts!
                     </Text>
                   </View>
@@ -437,6 +463,9 @@ export default function FriendsScreen({
                           <Text style={styles.groupName}>{group.name}</Text>
                           <Text style={styles.groupMembersText}>
                             {group.members.map((m) => m.name.split(' ')[0]).join(', ')}
+                            {group.pendingMembers.length > 0
+                              ? ` (+${group.pendingMembers.length} invited)`
+                              : ''}
                           </Text>
                         </View>
                         <Ionicons name="chevron-forward" size={18} color="#bbb" />
@@ -572,15 +601,7 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   schemaWarningTitle: { fontSize: 14, fontWeight: 'bold', color: '#B85C00', marginBottom: 6 },
-  schemaWarningText: { fontSize: 13, color: '#8A4B08', lineHeight: 18, marginBottom: 12 },
-  copySqlBtn: {
-    backgroundColor: '#B85C00',
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-    alignSelf: 'flex-start',
-  },
-  copySqlBtnText: { color: 'white', fontWeight: 'bold', fontSize: 13 },
+  schemaWarningText: { fontSize: 13, color: '#8A4B08', lineHeight: 18 },
   codeCard: {
     backgroundColor: '#6b4eff',
     borderRadius: 20,

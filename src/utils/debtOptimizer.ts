@@ -7,6 +7,7 @@ export interface RawGroupTransaction {
   amount: number | string;
   description?: string;
   status?: string;
+  is_settlement?: boolean;
 }
 
 export interface GroupOptimizationResult {
@@ -18,10 +19,8 @@ export interface GroupOptimizationResult {
 }
 
 /**
- * Runs a greedy debt-simplification algorithm strictly scoped to the provided
- * group members and the active confirmed/completed transactions between them.
- *
- * Uses integer cents internally to avoid floating-point rounding drift.
+ * Runs a greedy debt-simplification algorithm strictly scoped to accepted
+ * group members and active confirmed/completed transactions between them.
  */
 export function optimizeGroupDebts(
   members: Omit<GroupMember, 'netBalance'>[],
@@ -46,9 +45,7 @@ export function optimizeGroupDebts(
     if (cents <= 0) return;
 
     const isSettlement =
-      status === 'completed' ||
-      status === 'settled' ||
-      (tx.description || '').includes('Settled Up');
+      Boolean(tx.is_settlement) || status === 'completed' || status === 'settled';
 
     const [firstId, secondId] =
       tx.payer_id < tx.payee_id ? [tx.payer_id, tx.payee_id] : [tx.payee_id, tx.payer_id];

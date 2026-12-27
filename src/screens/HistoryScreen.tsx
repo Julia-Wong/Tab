@@ -9,13 +9,14 @@ import {
   View,
 } from 'react-native';
 import SettleUpModal from '../components/SettleUpModal';
-import { createSettlementTransaction } from '../services/api';
+import { settleFriendBalance } from '../services/api';
 import { supabase } from '../services/supabase';
 import { FriendSummary, TransactionItem } from '../types/models';
 import { showAlert } from '../utils/alert';
 
 export default function HistoryScreen({
   initialFriend = null,
+  user,
   onBack,
   friendSummaries = [],
   transactions = [],
@@ -54,14 +55,14 @@ export default function HistoryScreen({
       const {
         data: { session },
       } = await supabase.auth.getSession();
-      if (!session) return;
-      const myUserId = session.user.id;
+      const myUserId = user?.id || session?.user?.id;
+      if (!myUserId) return;
 
       const isTheyOweMe = selectedFriend.isPositive;
       const payerId = isTheyOweMe ? selectedFriend.friendId : myUserId;
       const payeeId = isTheyOweMe ? myUserId : selectedFriend.friendId;
 
-      const { error } = await createSettlementTransaction({
+      const { status, error } = await settleFriendBalance({
         payerId,
         payeeId,
         amount: selectedFriend.rawAmount,
@@ -73,6 +74,14 @@ export default function HistoryScreen({
       }
 
       setSettleModalVisible(false);
+
+      if (status === 'pending') {
+        showAlert(
+          'Payment Sent',
+          `Waiting for ${selectedFriend.name} to confirm they received your $${selectedFriend.rawAmount.toFixed(2)} e-transfer.`
+        );
+      }
+
       if (onRefresh) {
         await onRefresh();
       }
@@ -247,6 +256,8 @@ export default function HistoryScreen({
           ) : (
             friendTransactions.map((tx: TransactionItem) => {
               const isGroupSettled = tx.dbStatus === 'group_settled';
+              const isCreatedByMe = Boolean(tx.createdBy && user?.id && tx.createdBy === user.id);
+
               return (
                 <View key={tx.id} style={styles.historyCard}>
                   <View style={styles.historyCardRow}>
@@ -288,10 +299,14 @@ export default function HistoryScreen({
                         >
                           {isGroupSettled
                             ? 'Settled via Group'
+                            : tx.dbStatus === 'pending'
+                            ? isCreatedByMe
+                              ? 'Waiting for confirmation'
+                              : tx.isSettlement
+                              ? 'Pending Payment Confirmation'
+                              : 'Pending Confirmation'
                             : tx.isSettlement
                             ? 'Settlement Payment'
-                            : tx.dbStatus === 'pending'
-                            ? 'Pending Confirmation'
                             : 'Confirmed'}
                         </Text>
                       </View>
@@ -317,7 +332,9 @@ export default function HistoryScreen({
                         {isGroupSettled
                           ? 'Cleared'
                           : tx.isSettlement
-                          ? 'Balance Paid'
+                          ? tx.dbStatus === 'pending'
+                            ? 'Awaiting Receipt'
+                            : 'Balance Paid'
                           : tx.isPositive
                           ? `${friendFirstName} owes you`
                           : `You owe ${friendFirstName}`}
@@ -331,14 +348,20 @@ export default function HistoryScreen({
                         style={styles.pendingDeclineBtn}
                         onPress={() => onDeclinePending && onDeclinePending(tx.id)}
                       >
-                        <Text style={styles.pendingDeclineText}>Decline</Text>
+                        <Text style={styles.pendingDeclineText}>
+                          {isCreatedByMe ? 'Cancel Request' : 'Decline'}
+                        </Text>
                       </TouchableOpacity>
-                      <TouchableOpacity
-                        style={styles.pendingAcceptBtn}
-                        onPress={() => onAcceptPending && onAcceptPending(tx.id)}
-                      >
-                        <Text style={styles.pendingAcceptText}>Confirm Transaction</Text>
-                      </TouchableOpacity>
+                      {!isCreatedByMe && (
+                        <TouchableOpacity
+                          style={styles.pendingAcceptBtn}
+                          onPress={() => onAcceptPending && onAcceptPending(tx.id)}
+                        >
+                          <Text style={styles.pendingAcceptText}>
+                            {tx.isSettlement ? 'Confirm Received' : 'Confirm Transaction'}
+                          </Text>
+                        </TouchableOpacity>
+                      )}
                     </View>
                   )}
                 </View>

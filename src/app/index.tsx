@@ -21,6 +21,7 @@ export default function App() {
     schemaError,
     friends,
     groups,
+    groupInvites,
     incomingFriendRequests,
     outgoingFriendRequests,
     transactions,
@@ -34,6 +35,8 @@ export default function App() {
     handleAcceptFriendRequest,
     handleDeclineFriendRequest,
     handleCreateGroup,
+    handleAcceptGroupInvite,
+    handleDeclineGroupInvite,
     handleDeleteGroup,
     handleLeaveGroup,
     handleSettleGroupTransfer,
@@ -100,10 +103,13 @@ export default function App() {
             user={user}
             pendingRequests={pendingRequests}
             incomingFriendRequests={incomingFriendRequests}
+            groupInvites={groupInvites}
             onAcceptPending={handleAcceptPending}
             onDeclinePending={handleDeclinePending}
             onAcceptFriendRequest={handleAcceptFriendRequest}
             onDeclineFriendRequest={handleDeclineFriendRequest}
+            onAcceptGroupInvite={handleAcceptGroupInvite}
+            onDeclineGroupInvite={handleDeclineGroupInvite}
             transactions={transactions}
             friendSummaries={friendSummaries}
             unreadCount={unreadCount}
@@ -123,6 +129,7 @@ export default function App() {
         return (
           <HistoryScreen
             initialFriend={historyFriend}
+            user={user}
             onBack={() => setHistoryFriend(null)}
             friendSummaries={friendSummaries}
             transactions={transactions}
@@ -151,6 +158,7 @@ export default function App() {
             user={user}
             friends={friendSummaries}
             groups={groups}
+            groupInvites={groupInvites}
             incomingFriendRequests={incomingFriendRequests}
             outgoingFriendRequests={outgoingFriendRequests}
             schemaError={schemaError}
@@ -159,6 +167,8 @@ export default function App() {
             onFriendsUpdated={handleRefreshData}
             onAcceptFriendRequest={handleAcceptFriendRequest}
             onDeclineFriendRequest={handleDeclineFriendRequest}
+            onAcceptGroupInvite={handleAcceptGroupInvite}
+            onDeclineGroupInvite={handleDeclineGroupInvite}
             onCreateGroup={handleCreateGroup}
             onDeleteGroup={handleDeleteGroup}
             onLeaveGroup={handleLeaveGroup}
@@ -181,10 +191,13 @@ export default function App() {
             user={user}
             pendingRequests={pendingRequests}
             incomingFriendRequests={incomingFriendRequests}
+            groupInvites={groupInvites}
             onAcceptPending={handleAcceptPending}
             onDeclinePending={handleDeclinePending}
             onAcceptFriendRequest={handleAcceptFriendRequest}
             onDeclineFriendRequest={handleDeclineFriendRequest}
+            onAcceptGroupInvite={handleAcceptGroupInvite}
+            onDeclineGroupInvite={handleDeclineGroupInvite}
             transactions={transactions}
             friendSummaries={friendSummaries}
             unreadCount={unreadCount}
@@ -202,7 +215,7 @@ export default function App() {
         <BottomTabBar
           activeTab={activeTab}
           onSelectTab={(tab) => navigateToTab(tab)}
-          friendsBadgeCount={incomingFriendRequests.length}
+          friendsBadgeCount={incomingFriendRequests.length + groupInvites.length}
         />
       )}
     </SafeAreaView>

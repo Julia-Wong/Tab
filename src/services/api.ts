@@ -1,4 +1,9 @@
-import { FriendRequestItem, GroupSummary, UserProfile } from '../types/models';
+import {
+  FriendRequestItem,
+  GroupInviteItem,
+  GroupSummary,
+  UserProfile,
+} from '../types/models';
 import { optimizeGroupDebts } from '../utils/debtOptimizer';
 import {
   buildTransactionsAndSummaries,
@@ -9,22 +14,7 @@ import {
 } from '../utils/formatters';
 import { supabase } from './supabase';
 
-export const SECURE_RLS_AND_GROUPS_SQL = `-- Run in Supabase Dashboard -> SQL Editor -> New Query
--- Enables strict RLS on all tables and creates groups + group_members
-create table if not exists public.groups (
-  id uuid default gen_random_uuid() primary key,
-  name text not null,
-  created_by uuid not null references public.users(id) on delete cascade,
-  created_at timestamptz default now()
-);
-create table if not exists public.group_members (
-  id uuid default gen_random_uuid() primary key,
-  group_id uuid not null references public.groups(id) on delete cascade,
-  user_id uuid not null references public.users(id) on delete cascade,
-  joined_at timestamptz default now(),
-  unique(group_id, user_id)
-);
-notify pgrst, 'reload schema';`;
+export const SECURE_RLS_AND_GROUPS_SQL = `-- Run the full Security Migration SQL in Supabase -> SQL Editor -> New Query`;
 
 const isMissingSchemaError = (errorMessage?: string): boolean => {
   if (!errorMessage) return false;
@@ -101,58 +91,40 @@ export const ensureAndFetchUserProfile = async (authUser: any): Promise<UserProf
 };
 
 export const fetchUserAppData = async (userId: string, readNotificationIds: string[]) => {
-  const { data: friendshipRows, error: friendsErr } = await supabase
-    .from('friendships')
-    .select('id, user_id, friend_id, status, created_at')
-    .or(`user_id.eq.${userId},friend_id.eq.${userId}`)
-    .order('created_at', { ascending: false });
+  const [friendshipRes, pendingReqRes, txRes] = await Promise.all([
+    supabase
+      .from('friendships')
+      .select('id, user_id, friend_id, status, created_at')
+      .eq('status', 'accepted')
+      .or(`user_id.eq.${userId},friend_id.eq.${userId}`)
+      .order('created_at', { ascending: false }),
+    supabase.rpc('get_pending_friend_requests'),
+    supabase
+      .from('transactions')
+      .select('*')
+      .or(`payer_id.eq.${userId},payee_id.eq.${userId}`)
+      .order('created_at', { ascending: false }),
+  ]);
 
   let schemaError: string | null = null;
-  if (friendsErr) {
-    console.log('Error loading friendships:', friendsErr.message);
-    if (isMissingSchemaError(friendsErr.message)) {
-      schemaError = friendsErr.message;
-    }
+  if (friendshipRes.error && isMissingSchemaError(friendshipRes.error.message)) {
+    schemaError = friendshipRes.error.message;
+  } else if (pendingReqRes.error && isMissingSchemaError(pendingReqRes.error.message)) {
+    schemaError = pendingReqRes.error.message;
   }
 
   const acceptedFriendIdSet = new Set<string>();
   const allRelatedUserIdSet = new Set<string>();
 
-  const pendingIncomingRows: any[] = [];
-  const pendingOutgoingRows: any[] = [];
-
-  if (friendshipRows) {
-    friendshipRows.forEach((row: any) => {
-      const otherId = row.user_id === userId ? row.friend_id : row.user_id;
-      if (!otherId || otherId === userId) return;
-
+  (friendshipRes.data || []).forEach((row: any) => {
+    const otherId = row.user_id === userId ? row.friend_id : row.user_id;
+    if (otherId && otherId !== userId) {
+      acceptedFriendIdSet.add(otherId);
       allRelatedUserIdSet.add(otherId);
-      const rowStatus = (row.status || 'pending').toLowerCase();
+    }
+  });
 
-      if (rowStatus === 'accepted') {
-        acceptedFriendIdSet.add(otherId);
-      } else if (rowStatus === 'pending') {
-        if (row.friend_id === userId) {
-          pendingIncomingRows.push({ ...row, otherId });
-        } else if (row.user_id === userId) {
-          pendingOutgoingRows.push({ ...row, otherId });
-        }
-      }
-    });
-  }
-
-  const { data: txRows, error: txErr } = await supabase
-    .from('transactions')
-    .select('*')
-    .or(`payer_id.eq.${userId},payee_id.eq.${userId}`)
-    .order('created_at', { ascending: false });
-
-  if (txErr) {
-    console.log('Error loading transactions:', txErr.message);
-  }
-
-  const validTxRows = (txRows || []).filter((tx: any) => tx.status !== 'declined');
-
+  const validTxRows = (txRes.data || []).filter((tx: any) => tx.status !== 'declined');
   validTxRows.forEach((tx: any) => {
     const otherId = tx.payer_id === userId ? tx.payee_id : tx.payer_id;
     if (otherId && otherId !== userId) {
@@ -173,54 +145,43 @@ export const fetchUserAppData = async (userId: string, readNotificationIds: stri
       console.log('Error loading friend profiles:', profilesErr.message);
     }
 
-    if (userProfiles) {
-      userProfiles.forEach((u: any) => {
-        const displayCode =
-          formatFriendCodeDisplay(u.friend_code) || deriveCodeFromId(u.id);
-        userMap[u.id] = {
-          id: u.id,
-          name: u.name || 'User',
-          email: u.email || '',
-          code: displayCode,
-          handle: u.email ? `@${u.email.split('@')[0]}` : displayCode || '@user',
-          initials: getInitials(u.name || 'User'),
-          color: getAvatarColor(u.id || u.name),
-        };
-      });
-    }
+    (userProfiles || []).forEach((u: any) => {
+      const displayCode =
+        formatFriendCodeDisplay(u.friend_code) || deriveCodeFromId(u.id);
+      userMap[u.id] = {
+        id: u.id,
+        name: u.name || 'User',
+        email: u.email || '',
+        code: displayCode,
+        handle: u.email ? `@${u.email.split('@')[0]}` : displayCode || '@user',
+        initials: getInitials(u.name || 'User'),
+        color: getAvatarColor(u.id || u.name),
+      };
+    });
   }
 
-  const formatRequestItem = (
-    row: any,
-    direction: 'incoming' | 'outgoing'
-  ): FriendRequestItem => {
-    const profile = userMap[row.otherId] || {
-      id: row.otherId,
-      name: 'User',
-      email: '',
-      code: '',
-      initials: '??',
-      color: '#6b4eff',
-    };
-    return {
-      friendshipId: row.id,
-      userId: row.otherId,
-      name: profile.name,
-      email: profile.email,
-      code: profile.code,
-      initials: profile.initials,
-      color: profile.color,
-      direction,
+  const incomingFriendRequests: FriendRequestItem[] = [];
+  const outgoingFriendRequests: FriendRequestItem[] = [];
+
+  (Array.isArray(pendingReqRes.data) ? pendingReqRes.data : []).forEach((row: any) => {
+    const displayCode =
+      formatFriendCodeDisplay(row.friend_code) || deriveCodeFromId(row.user_id);
+    const item: FriendRequestItem = {
+      friendshipId: row.friendship_id,
+      userId: row.user_id,
+      name: row.name || 'User',
+      code: displayCode,
+      initials: getInitials(row.name || 'User'),
+      color: getAvatarColor(row.user_id || row.name),
+      direction: row.direction === 'incoming' ? 'incoming' : 'outgoing',
       createdAt: row.created_at,
     };
-  };
-
-  const incomingFriendRequests = pendingIncomingRows.map((row) =>
-    formatRequestItem(row, 'incoming')
-  );
-  const outgoingFriendRequests = pendingOutgoingRows.map((row) =>
-    formatRequestItem(row, 'outgoing')
-  );
+    if (item.direction === 'incoming') {
+      incomingFriendRequests.push(item);
+    } else {
+      outgoingFriendRequests.push(item);
+    }
+  });
 
   const acceptedFriendIds = Array.from(acceptedFriendIdSet);
 
@@ -243,7 +204,11 @@ export const fetchUserAppData = async (userId: string, readNotificationIds: stri
 
 export const fetchUserGroupsData = async (
   userId: string
-): Promise<{ groups: GroupSummary[]; groupsSchemaError: string | null }> => {
+): Promise<{
+  groups: GroupSummary[];
+  groupInvites: GroupInviteItem[];
+  groupsSchemaError: string | null;
+}> => {
   const { data: groupRows, error: groupsErr } = await supabase
     .from('groups')
     .select('id, name, created_by, created_at')
@@ -253,47 +218,67 @@ export const fetchUserGroupsData = async (
     console.log('Error loading groups:', groupsErr.message);
     return {
       groups: [],
+      groupInvites: [],
       groupsSchemaError: isMissingSchemaError(groupsErr.message) ? groupsErr.message : null,
     };
   }
 
   if (!groupRows || groupRows.length === 0) {
-    return { groups: [], groupsSchemaError: null };
+    return { groups: [], groupInvites: [], groupsSchemaError: null };
   }
 
   const groupIds = groupRows.map((g: any) => g.id);
 
   const { data: memberRows, error: membersErr } = await supabase
     .from('group_members')
-    .select('group_id, user_id')
+    .select('group_id, user_id, status')
     .in('group_id', groupIds);
 
   if (membersErr) {
     console.log('Error loading group members:', membersErr.message);
-    return { groups: [], groupsSchemaError: null };
+    return {
+      groups: [],
+      groupInvites: [],
+      groupsSchemaError: isMissingSchemaError(membersErr.message) ? membersErr.message : null,
+    };
   }
 
-  const allMemberIdSet = new Set<string>([userId]);
-  const memberIdsByGroup: Record<string, string[]> = {};
+  const allProfileIdSet = new Set<string>([userId]);
+  const acceptedIdsByGroup: Record<string, string[]> = {};
+  const pendingIdsByGroup: Record<string, string[]> = {};
+  const myStatusByGroup: Record<string, string> = {};
 
-  groupIds.forEach((gid: string) => {
-    memberIdsByGroup[gid] = [];
+  groupRows.forEach((g: any) => {
+    acceptedIdsByGroup[g.id] = [];
+    pendingIdsByGroup[g.id] = [];
+    if (g.created_by) allProfileIdSet.add(g.created_by);
   });
 
   (memberRows || []).forEach((row: any) => {
-    if (!memberIdsByGroup[row.group_id]) memberIdsByGroup[row.group_id] = [];
-    if (!memberIdsByGroup[row.group_id].includes(row.user_id)) {
-      memberIdsByGroup[row.group_id].push(row.user_id);
+    const rowStatus = (row.status || 'accepted').toLowerCase();
+    allProfileIdSet.add(row.user_id);
+
+    if (row.user_id === userId) {
+      myStatusByGroup[row.group_id] = rowStatus;
     }
-    allMemberIdSet.add(row.user_id);
+
+    if (rowStatus === 'accepted') {
+      if (!acceptedIdsByGroup[row.group_id].includes(row.user_id)) {
+        acceptedIdsByGroup[row.group_id].push(row.user_id);
+      }
+    } else if (rowStatus === 'pending') {
+      if (!pendingIdsByGroup[row.group_id].includes(row.user_id)) {
+        pendingIdsByGroup[row.group_id].push(row.user_id);
+      }
+    }
   });
 
-  const allMemberIds = Array.from(allMemberIdSet);
+  const allProfileIds = Array.from(allProfileIdSet);
 
   const { data: memberProfiles } = await supabase
     .from('users')
     .select('id, name, email, friend_code')
-    .in('id', allMemberIds);
+    .in('id', allProfileIds);
 
   const profileMap: Record<string, any> = {};
   (memberProfiles || []).forEach((u: any) => {
@@ -308,19 +293,59 @@ export const fetchUserGroupsData = async (
     };
   });
 
-  const { data: groupTxRows } = await supabase
-    .from('transactions')
-    .select('id, payer_id, payee_id, amount, description, status')
-    .in('payer_id', allMemberIds)
-    .in('payee_id', allMemberIds);
+  // Collect IDs from groups where the current user is ACCEPTED
+  const acceptedCoMemberIds = new Set<string>([userId]);
+  groupRows.forEach((g: any) => {
+    if (myStatusByGroup[g.id] === 'accepted') {
+      (acceptedIdsByGroup[g.id] || []).forEach((uid) => acceptedCoMemberIds.add(uid));
+    }
+  });
 
-  const allGroupTxs = groupTxRows || [];
+  const coMemberIdList = Array.from(acceptedCoMemberIds);
+  let allGroupTxs: any[] = [];
 
-  const summaries: GroupSummary[] = groupRows.map((g: any) => {
-    const mIds = memberIdsByGroup[g.id] || [];
-    const mIdSet = new Set(mIds);
+  if (coMemberIdList.length > 1) {
+    const { data: groupTxRows } = await supabase
+      .from('transactions')
+      .select('id, payer_id, payee_id, amount, description, status, is_settlement')
+      .in('payer_id', coMemberIdList)
+      .in('payee_id', coMemberIdList);
+    allGroupTxs = groupTxRows || [];
+  }
 
-    const members = mIds.map((uid) => {
+  const groups: GroupSummary[] = [];
+  const groupInvites: GroupInviteItem[] = [];
+
+  groupRows.forEach((g: any) => {
+    const myStatus = myStatusByGroup[g.id];
+
+    if (myStatus === 'pending') {
+      const creator = profileMap[g.created_by] || {
+        name: 'A friend',
+        initials: '??',
+        color: '#6b4eff',
+      };
+      groupInvites.push({
+        groupId: g.id,
+        groupName: g.name,
+        creatorId: g.created_by,
+        creatorName: creator.name,
+        creatorInitials: creator.initials,
+        creatorColor: creator.color,
+        createdAt: g.created_at,
+      });
+      return;
+    }
+
+    if (myStatus !== 'accepted' && g.created_by !== userId) {
+      return;
+    }
+
+    const acceptedIds = acceptedIdsByGroup[g.id] || [];
+    const pendingIds = pendingIdsByGroup[g.id] || [];
+    const acceptedIdSet = new Set(acceptedIds);
+
+    const acceptedMembers = acceptedIds.map((uid) => {
       return (
         profileMap[uid] || {
           id: uid,
@@ -333,26 +358,39 @@ export const fetchUserGroupsData = async (
       );
     });
 
+    const pendingMembers = pendingIds.map((uid) => {
+      const p = profileMap[uid] || {
+        id: uid,
+        name: 'User',
+        email: '',
+        code: '',
+        initials: '??',
+        color: '#6b4eff',
+      };
+      return { ...p, netBalance: 0 };
+    });
+
     const scopedTxs = allGroupTxs.filter(
-      (tx: any) => mIdSet.has(tx.payer_id) && mIdSet.has(tx.payee_id)
+      (tx: any) => acceptedIdSet.has(tx.payer_id) && acceptedIdSet.has(tx.payee_id)
     );
 
-    const optimization = optimizeGroupDebts(members, scopedTxs);
+    const optimization = optimizeGroupDebts(acceptedMembers, scopedTxs);
 
-    return {
+    groups.push({
       id: g.id,
       name: g.name,
       createdBy: g.created_by,
       createdAt: g.created_at,
       members: optimization.membersWithBalances,
+      pendingMembers,
       optimizedTransfers: optimization.optimizedTransfers,
       originalTransferCount: optimization.originalTransferCount,
       transfersSaved: optimization.transfersSaved,
       isAllSettled: optimization.isAllSettled,
-    };
+    });
   });
 
-  return { groups: summaries, groupsSchemaError: null };
+  return { groups, groupInvites, groupsSchemaError: null };
 };
 
 export const createFriendGroup = async (params: {
@@ -365,11 +403,11 @@ export const createFriendGroup = async (params: {
     return { error: { message: 'Please enter a group name.' } };
   }
 
-  const uniqueMemberIds = Array.from(
-    new Set([params.creatorId, ...params.memberFriendIds.filter(Boolean)])
+  const invitedFriendIds = Array.from(
+    new Set(params.memberFriendIds.filter((id) => id && id !== params.creatorId))
   );
 
-  if (uniqueMemberIds.length < 2) {
+  if (invitedFriendIds.length < 1) {
     return { error: { message: 'Please select at least 1 accepted friend for the group.' } };
   }
 
@@ -383,10 +421,15 @@ export const createFriendGroup = async (params: {
     return { error: groupErr || { message: 'Could not create group.' } };
   }
 
-  const rowsToInsert = uniqueMemberIds.map((uid) => ({
-    group_id: createdGroup.id,
-    user_id: uid,
-  }));
+  // Creator joins immediately as 'accepted'; friends receive a 'pending' invite for consent
+  const rowsToInsert = [
+    { group_id: createdGroup.id, user_id: params.creatorId, status: 'accepted' },
+    ...invitedFriendIds.map((uid) => ({
+      group_id: createdGroup.id,
+      user_id: uid,
+      status: 'pending',
+    })),
+  ];
 
   const { error: membersErr } = await supabase.from('group_members').insert(rowsToInsert);
 
@@ -396,6 +439,10 @@ export const createFriendGroup = async (params: {
   }
 
   return { error: null, group: createdGroup };
+};
+
+export const acceptGroupInvite = async (groupId: string) => {
+  return await supabase.rpc('accept_group_invite', { p_group_id: groupId });
 };
 
 export const deleteFriendGroup = async (groupId: string) => {
@@ -411,7 +458,7 @@ export const leaveFriendGroup = async (groupId: string, userId: string) => {
 };
 
 export const confirmTransactionById = async (txId: string) => {
-  return await supabase.from('transactions').update({ status: 'confirmed' }).eq('id', txId);
+  return await supabase.rpc('confirm_transaction', { p_tx_id: txId });
 };
 
 export const deleteTransactionById = async (txId: string) => {
@@ -458,6 +505,8 @@ export const createPendingTransaction = async (params: {
       amount: params.amount,
       description: params.description,
       status: 'pending',
+      is_settlement: false,
+      created_by: params.myUserId,
     },
   ]);
 
@@ -468,21 +517,24 @@ export const createPendingTransaction = async (params: {
   return { error: null };
 };
 
-export const createSettlementTransaction = async (params: {
+export const settleFriendBalance = async (params: {
   payerId: string;
   payeeId: string;
   amount: number;
   description?: string;
 }) => {
-  return await supabase.from('transactions').insert([
-    {
-      payer_id: params.payerId,
-      payee_id: params.payeeId,
-      amount: params.amount,
-      description: params.description || 'Settled Up 🎉',
-      status: 'completed',
-    },
-  ]);
+  const { data, error } = await supabase.rpc('settle_friend_balance', {
+    p_payer_id: params.payerId,
+    p_payee_id: params.payeeId,
+    p_amount: params.amount,
+    p_description: params.description || 'Settled Up',
+  });
+
+  if (error) {
+    return { status: null, error };
+  }
+
+  return { status: data as 'completed' | 'pending', error: null };
 };
 
 export const settleGroupTransfer = async (params: {
@@ -497,14 +549,14 @@ export const settleGroupTransfer = async (params: {
     p_payer_id: params.payerId,
     p_payee_id: params.payeeId,
     p_amount: params.amount,
-    p_description: params.description || 'Settled Up 🎉',
+    p_description: params.description || 'Settled Up',
   });
 
   if (error) {
-    return { data: null, error };
+    return { status: null, error };
   }
 
-  return { data, error: null };
+  return { status: data as 'completed' | 'pending', error: null };
 };
 
 export const fetchUserFriendCode = async (userId: string): Promise<string | null> => {
@@ -518,6 +570,14 @@ export const fetchUserFriendCode = async (userId: string): Promise<string | null
     return formatFriendCodeDisplay(data.friend_code);
   }
   return null;
+};
+
+export const acceptFriendRequest = async (friendshipId: string) => {
+  return await supabase.rpc('accept_friend_request', { p_friendship_id: friendshipId });
+};
+
+export const declineOrCancelFriendRequest = async (friendshipId: string) => {
+  return await supabase.from('friendships').delete().eq('id', friendshipId);
 };
 
 export const sendFriendRequestByCode = async (params: {
@@ -596,7 +656,7 @@ export const sendFriendRequestByCode = async (params: {
       return {
         status: 'missing_table' as const,
         message:
-          'The secure lookup_user_by_friend_code function was not found in Supabase. Please run the RLS Setup SQL in your Supabase SQL Editor.',
+          'The secure lookup_user_by_friend_code function was not found in Supabase. Please run the Security Migration SQL in your Supabase SQL Editor.',
       };
     }
     return { status: 'error' as const, message: rpcError.message };
@@ -604,7 +664,7 @@ export const sendFriendRequestByCode = async (params: {
 
   const matchedFriend =
     Array.isArray(rpcRows) && rpcRows.length > 0
-      ? (rpcRows[0] as { id: string; name: string; email: string; friend_code: string })
+      ? (rpcRows[0] as { id: string; name: string; friend_code: string })
       : null;
 
   if (!matchedFriend) {
@@ -629,13 +689,6 @@ export const sendFriendRequestByCode = async (params: {
     );
 
   if (checkErr) {
-    if (isMissingSchemaError(checkErr.message)) {
-      return {
-        status: 'missing_table' as const,
-        message:
-          'The public.friendships table was not found in Supabase. Please run the RLS Setup SQL in your Supabase SQL Editor.',
-      };
-    }
     return { status: 'error' as const, message: checkErr.message };
   }
 
@@ -652,10 +705,7 @@ export const sendFriendRequestByCode = async (params: {
     }
 
     if (existing.user_id === matchedFriend.id && existing.friend_id === currentUserId) {
-      const { error: acceptErr } = await supabase
-        .from('friendships')
-        .update({ status: 'accepted' })
-        .eq('id', existing.id);
+      const { error: acceptErr } = await acceptFriendRequest(existing.id);
 
       if (acceptErr) {
         return { status: 'error' as const, message: acceptErr.message };
@@ -684,13 +734,6 @@ export const sendFriendRequestByCode = async (params: {
   ]);
 
   if (insertError) {
-    if (isMissingSchemaError(insertError.message)) {
-      return {
-        status: 'missing_table' as const,
-        message:
-          'The public.friendships table was not found in Supabase. Please run the RLS Setup SQL in your Supabase SQL Editor.',
-      };
-    }
     return { status: 'error' as const, message: insertError.message };
   }
 
@@ -699,15 +742,4 @@ export const sendFriendRequestByCode = async (params: {
     friendName: matchedFriend.name,
     message: `Friend request sent to ${matchedFriend.name}! They can now accept or decline it in their Friends tab.`,
   };
-};
-
-export const acceptFriendRequest = async (friendshipId: string) => {
-  return await supabase
-    .from('friendships')
-    .update({ status: 'accepted' })
-    .eq('id', friendshipId);
-};
-
-export const declineOrCancelFriendRequest = async (friendshipId: string) => {
-  return await supabase.from('friendships').delete().eq('id', friendshipId);
 };

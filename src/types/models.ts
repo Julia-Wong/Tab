@@ -9,11 +9,20 @@ export interface FriendRequestItem {
   friendshipId: string;
   userId: string;
   name: string;
-  email: string;
   code: string;
   initials: string;
   color: string;
   direction: 'incoming' | 'outgoing';
+  createdAt?: string;
+}
+
+export interface GroupInviteItem {
+  groupId: string;
+  groupName: string;
+  creatorId: string;
+  creatorName: string;
+  creatorInitials: string;
+  creatorColor: string;
   createdAt?: string;
 }
 
@@ -22,6 +31,8 @@ export interface TransactionItem {
   payerId: string;
   payeeId: string;
   friendId: string;
+  createdBy: string | null;
+  groupId: string | null;
   initials: string;
   color: string;
   name: string;
@@ -91,6 +102,7 @@ export interface GroupSummary {
   createdBy: string;
   createdAt?: string;
   members: GroupMember[];
+  pendingMembers: GroupMember[];
   optimizedTransfers: OptimizedTransfer[];
   originalTransferCount: number;
   transfersSaved: number;

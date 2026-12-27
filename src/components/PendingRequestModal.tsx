@@ -4,6 +4,7 @@ import { TransactionItem } from '../types/models';
 
 interface PendingRequestModalProps {
   selectedPending: TransactionItem | null;
+  currentUserId?: string;
   onClose: () => void;
   onAccept: (txId: string) => void;
   onDecline: (txId: string) => void;
@@ -11,10 +12,15 @@ interface PendingRequestModalProps {
 
 export default function PendingRequestModal({
   selectedPending,
+  currentUserId = '',
   onClose,
   onAccept,
   onDecline,
 }: PendingRequestModalProps) {
+  const isCreatedByMe = Boolean(
+    selectedPending?.createdBy && currentUserId && selectedPending.createdBy === currentUserId
+  );
+
   return (
     <Modal
       animationType="slide"
@@ -26,7 +32,9 @@ export default function PendingRequestModal({
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Pending Request</Text>
+              <Text style={styles.modalTitle}>
+                {selectedPending.isSettlement ? 'Pending Settlement' : 'Pending Request'}
+              </Text>
               <TouchableOpacity style={styles.closeBtn} onPress={onClose}>
                 <Ionicons name="close" size={20} color="#666" />
               </TouchableOpacity>
@@ -58,7 +66,13 @@ export default function PendingRequestModal({
                   {selectedPending.amount}
                 </Text>
                 <Text style={styles.modalOweText}>
-                  {selectedPending.isPositive ? 'they owe you' : 'you owe them'}
+                  {selectedPending.isSettlement
+                    ? isCreatedByMe
+                      ? 'payment sent · awaiting confirmation'
+                      : 'marked paid · confirm if received'
+                    : selectedPending.isPositive
+                    ? 'they owe you'
+                    : 'you owe them'}
                 </Text>
               </View>
             </View>
@@ -73,11 +87,24 @@ export default function PendingRequestModal({
             </View>
             <View style={styles.modalWarningBox}>
               <Text style={styles.modalWarningText}>
-                <Text style={{ fontWeight: 'bold', color: '#B86B11' }}>
-                  Confirm transaction:{' '}
-                </Text>
-                Accepting this request marks it as confirmed in the database and updates your
-                running balance with {selectedPending.name}.
+                {isCreatedByMe ? (
+                  <>
+                    <Text style={{ fontWeight: 'bold', color: '#B86B11' }}>
+                      Awaiting confirmation:{' '}
+                    </Text>
+                    Only {selectedPending.name} can confirm this request. You can cancel it below
+                    if you made a mistake.
+                  </>
+                ) : (
+                  <>
+                    <Text style={{ fontWeight: 'bold', color: '#B86B11' }}>
+                      Confirm transaction:{' '}
+                    </Text>
+                    {selectedPending.isSettlement
+                      ? `Only accept if you actually received $${selectedPending.rawAmount.toFixed(2)} from ${selectedPending.name}.`
+                      : `Accepting marks this confirmed and updates your running balance with ${selectedPending.name}.`}
+                  </>
+                )}
               </Text>
             </View>
             <View style={styles.modalActionRow}>
@@ -90,19 +117,25 @@ export default function PendingRequestModal({
                 }}
               >
                 <Ionicons name="close" size={20} color="#dc3545" style={{ marginRight: 6 }} />
-                <Text style={styles.modalDeclineText}>Decline</Text>
+                <Text style={styles.modalDeclineText}>
+                  {isCreatedByMe ? 'Cancel Request' : 'Decline'}
+                </Text>
               </TouchableOpacity>
-              <TouchableOpacity
-                style={styles.modalAcceptBtn}
-                onPress={() => {
-                  const id = selectedPending.id;
-                  onClose();
-                  onAccept(id);
-                }}
-              >
-                <Ionicons name="checkmark" size={20} color="white" style={{ marginRight: 6 }} />
-                <Text style={styles.modalAcceptText}>Accept</Text>
-              </TouchableOpacity>
+              {!isCreatedByMe && (
+                <TouchableOpacity
+                  style={styles.modalAcceptBtn}
+                  onPress={() => {
+                    const id = selectedPending.id;
+                    onClose();
+                    onAccept(id);
+                  }}
+                >
+                  <Ionicons name="checkmark" size={20} color="white" style={{ marginRight: 6 }} />
+                  <Text style={styles.modalAcceptText}>
+                    {selectedPending.isSettlement ? 'Confirm Received' : 'Accept'}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           </View>
         </View>
@@ -112,13 +145,20 @@ export default function PendingRequestModal({
 }
 
 const styles = StyleSheet.create({
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+  },
   modalContent: {
     backgroundColor: 'white',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 24,
     minHeight: 400,
+    width: '100%',
+    maxWidth: 480,
   },
   modalHeader: {
     flexDirection: 'row',

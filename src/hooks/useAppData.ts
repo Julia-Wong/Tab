@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   acceptFriendRequest,
+  acceptGroupInvite,
   confirmTransactionById,
   createFriendGroup,
   declineOrCancelFriendRequest,
@@ -16,6 +17,7 @@ import { supabase } from '../services/supabase';
 import {
   FriendRequestItem,
   FriendSummary,
+  GroupInviteItem,
   GroupSummary,
   NotificationItem,
   OptimizedTransfer,
@@ -41,6 +43,7 @@ export function useAppData() {
 
   const [friends, setFriends] = useState<FriendSummary[]>([]);
   const [groups, setGroups] = useState<GroupSummary[]>([]);
+  const [groupInvites, setGroupInvites] = useState<GroupInviteItem[]>([]);
   const [incomingFriendRequests, setIncomingFriendRequests] = useState<FriendRequestItem[]>([]);
   const [outgoingFriendRequests, setOutgoingFriendRequests] = useState<FriendRequestItem[]>([]);
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
@@ -65,6 +68,7 @@ export function useAppData() {
       setOutgoingFriendRequests(appResult.outgoingFriendRequests);
       setNotifications(appResult.liveNotifications);
       setGroups(groupResult.groups);
+      setGroupInvites(groupResult.groupInvites);
       setSchemaError(appResult.schemaError || groupResult.groupsSchemaError);
     },
     [readNotificationIds]
@@ -128,6 +132,7 @@ export function useAppData() {
         setTransactions([]);
         setFriends([]);
         setGroups([]);
+        setGroupInvites([]);
         setFriendSummaries([]);
         setIncomingFriendRequests([]);
         setOutgoingFriendRequests([]);
@@ -169,7 +174,7 @@ export function useAppData() {
   const handleDeclinePending = async (txId: string) => {
     const { error } = await deleteTransactionById(txId);
     if (error) {
-      showAlert('Error', 'Could not decline request: ' + error.message);
+      showAlert('Error', 'Could not remove request: ' + error.message);
       return;
     }
     await handleRefreshData();
@@ -207,9 +212,32 @@ export function useAppData() {
       return false;
     }
 
-    showAlert('Group Created!', `"${name.trim()}" is ready for optimized settle-ups.`);
+    showAlert(
+      'Group Created!',
+      `Invites have been sent to your selected friends. Once they accept, their balances will be included in "${name.trim()}".`
+    );
     await handleRefreshData();
     return true;
+  };
+
+  const handleAcceptGroupInvite = async (groupId: string, groupName: string) => {
+    const { error } = await acceptGroupInvite(groupId);
+    if (error) {
+      showAlert('Error', 'Could not join group: ' + error.message);
+      return;
+    }
+    showAlert('Joined Group!', `You are now a member of "${groupName}".`);
+    await handleRefreshData();
+  };
+
+  const handleDeclineGroupInvite = async (groupId: string) => {
+    if (!user.id) return;
+    const { error } = await leaveFriendGroup(groupId, user.id);
+    if (error) {
+      showAlert('Error', 'Could not decline invite: ' + error.message);
+      return;
+    }
+    await handleRefreshData();
   };
 
   const handleDeleteGroup = async (groupId: string) => {
@@ -237,13 +265,13 @@ export function useAppData() {
     groupId: string,
     groupName: string,
     transfer: OptimizedTransfer
-  ): Promise<{ ok: boolean; error?: string }> => {
-    const { error } = await settleGroupTransfer({
+  ): Promise<{ ok: boolean; status?: 'completed' | 'pending'; error?: string }> => {
+    const { status, error } = await settleGroupTransfer({
       groupId,
       payerId: transfer.fromUser.id,
       payeeId: transfer.toUser.id,
       amount: transfer.amount,
-      description: `Settled Up (${groupName}) 🎉`,
+      description: `Settled Up (${groupName})`,
     });
 
     if (error) {
@@ -251,7 +279,7 @@ export function useAppData() {
     }
 
     await handleRefreshData();
-    return { ok: true };
+    return { ok: true, status: status || 'completed' };
   };
 
   const handleMarkNotificationsRead = (updated: NotificationItem[]) => {
@@ -277,6 +305,7 @@ export function useAppData() {
     setTransactions([]);
     setFriends([]);
     setGroups([]);
+    setGroupInvites([]);
     setFriendSummaries([]);
     setIncomingFriendRequests([]);
     setOutgoingFriendRequests([]);
@@ -296,6 +325,7 @@ export function useAppData() {
     schemaError,
     friends,
     groups,
+    groupInvites,
     incomingFriendRequests,
     outgoingFriendRequests,
     transactions,
@@ -309,6 +339,8 @@ export function useAppData() {
     handleAcceptFriendRequest,
     handleDeclineFriendRequest,
     handleCreateGroup,
+    handleAcceptGroupInvite,
+    handleDeclineGroupInvite,
     handleDeleteGroup,
     handleLeaveGroup,
     handleSettleGroupTransfer,

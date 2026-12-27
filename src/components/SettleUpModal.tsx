@@ -20,6 +20,7 @@ export default function SettleUpModal({
   onConfirmSettleUp,
 }: SettleUpModalProps) {
   const friendFirstName = selectedFriend.name.split(' ')[0];
+  const isReceivingMoney = selectedFriend.isPositive;
 
   const handleCopyEmail = async (emailToCopy: string) => {
     if (!emailToCopy) {
@@ -48,7 +49,7 @@ export default function SettleUpModal({
           <View
             style={[
               styles.modalSummaryCard,
-              !selectedFriend.isPositive && {
+              !isReceivingMoney && {
                 backgroundColor: '#FFEBEB',
                 borderColor: '#FFD6D6',
               },
@@ -70,14 +71,14 @@ export default function SettleUpModal({
             </View>
             <View>
               <Text style={styles.modalSummaryLabel}>
-                {selectedFriend.isPositive
+                {isReceivingMoney
                   ? `${friendFirstName} owes you`
                   : `You owe ${friendFirstName}`}
               </Text>
               <Text
                 style={[
                   styles.modalSummaryAmount,
-                  !selectedFriend.isPositive && { color: '#dc3545' },
+                  !isReceivingMoney && { color: '#dc3545' },
                 ]}
               >
                 ${selectedFriend.rawAmount.toFixed(2)}
@@ -116,9 +117,9 @@ export default function SettleUpModal({
           </View>
           <View style={styles.infoBanner}>
             <Text style={styles.infoBannerText}>
-              Once the ${selectedFriend.rawAmount.toFixed(2)} payment between you and{' '}
-              {friendFirstName} is complete, tap "Confirm Paid" below to record the settlement in
-              the database.
+              {isReceivingMoney
+                ? `Once you have received $${selectedFriend.rawAmount.toFixed(2)} from ${friendFirstName}, tap below to settle the balance immediately.`
+                : `After sending the $${selectedFriend.rawAmount.toFixed(2)} e-transfer to ${friendFirstName}, tap below. Your balance clears once ${friendFirstName} confirms receipt.`}
             </Text>
           </View>
           <TouchableOpacity
@@ -135,7 +136,9 @@ export default function SettleUpModal({
             <Text style={styles.confirmBtnText}>
               {isSettling
                 ? 'Recording...'
-                : `Confirm Paid · $${selectedFriend.rawAmount.toFixed(2)}`}
+                : isReceivingMoney
+                ? `Confirm Received · $${selectedFriend.rawAmount.toFixed(2)}`
+                : `I Sent Payment · $${selectedFriend.rawAmount.toFixed(2)}`}
             </Text>
           </TouchableOpacity>
         </View>

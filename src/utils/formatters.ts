@@ -77,16 +77,18 @@ export const buildTransactionsAndSummaries = (
     const dbStatus = (tx.status || 'confirmed').toLowerCase();
     const isGroupSettled = dbStatus === 'group_settled';
     const isSettlement =
+      Boolean(tx.is_settlement) ||
       isGroupSettled ||
       dbStatus === 'completed' ||
-      dbStatus === 'settled' ||
-      (tx.description || '').includes('Settled Up');
+      dbStatus === 'settled';
 
     return {
       id: tx.id,
       payerId: tx.payer_id,
       payeeId: tx.payee_id,
       friendId: otherId,
+      createdBy: tx.created_by || null,
+      groupId: tx.group_id || null,
       initials: friendProfile.initials,
       color: friendProfile.color,
       name: friendProfile.name,
@@ -97,10 +99,12 @@ export const buildTransactionsAndSummaries = (
       amount: `${isPayee ? '+' : '-'}$${rawAmount.toFixed(2)}`,
       status: isGroupSettled
         ? 'settled via group'
+        : dbStatus === 'pending'
+        ? isSettlement
+          ? 'settlement pending'
+          : 'pending'
         : isSettlement
         ? 'settled'
-        : dbStatus === 'pending'
-        ? 'pending'
         : isPayee
         ? 'owes you'
         : 'you owe',
@@ -134,7 +138,6 @@ export const buildTransactionsAndSummaries = (
       latestNoteByFriend[fid] = tx.note;
     }
 
-    // Pending and already group-reconciled transactions do not affect active 1-on-1 balances
     if (tx.dbStatus === 'pending' || tx.dbStatus === 'group_settled') {
       return;
     }
@@ -212,6 +215,13 @@ export const buildTransactionsAndSummaries = (
       text = `Group settled: "${tx.note}" ($${tx.rawAmount.toFixed(2)}) with ${tx.name}`;
       icon = 'checkmark-done-circle';
       iconColor = '#00C875';
+    } else if (tx.dbStatus === 'pending' && tx.isSettlement) {
+      text =
+        tx.createdBy === userId
+          ? `Waiting for ${tx.name} to confirm your $${tx.rawAmount.toFixed(2)} payment`
+          : `${tx.name} marked $${tx.rawAmount.toFixed(2)} as paid. Confirm if you received it.`;
+      icon = 'time-outline';
+      iconColor = '#F5A623';
     } else if (tx.isSettlement) {
       text = `Settled up $${tx.rawAmount.toFixed(2)} with ${tx.name}`;
       icon = 'checkmark-done-circle';

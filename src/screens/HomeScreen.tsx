@@ -9,7 +9,12 @@ import {
   View,
 } from 'react-native';
 import PendingRequestModal from '../components/PendingRequestModal';
-import { FriendRequestItem, FriendSummary, TransactionItem } from '../types/models';
+import {
+  FriendRequestItem,
+  FriendSummary,
+  GroupInviteItem,
+  TransactionItem,
+} from '../types/models';
 import { formatCurrency } from '../utils/formatters';
 
 export default function HomeScreen({
@@ -17,10 +22,13 @@ export default function HomeScreen({
   user,
   pendingRequests = [],
   incomingFriendRequests = [],
+  groupInvites = [],
   onAcceptPending,
   onDeclinePending,
   onAcceptFriendRequest,
   onDeclineFriendRequest,
+  onAcceptGroupInvite,
+  onDeclineGroupInvite,
   transactions = [],
   friendSummaries = [],
   unreadCount = 0,
@@ -155,7 +163,7 @@ export default function HomeScreen({
                     <Text style={styles.responseMainText}>
                       <Text style={styles.boldText}>{req.name}</Text> wants to be friends
                     </Text>
-                    <Text style={styles.responseNote}>{req.code || req.email}</Text>
+                    <Text style={styles.responseNote}>{req.code}</Text>
                   </View>
                   <View style={styles.responseActions}>
                     <TouchableOpacity
@@ -181,52 +189,106 @@ export default function HomeScreen({
             </>
           )}
 
-          {pendingRequests.length > 0 && (
+          {groupInvites.length > 0 && (
             <>
-              <Text style={styles.sectionTitle}>
-                Pending Transactions ({pendingRequests.length})
-              </Text>
-              {pendingRequests.map((req: TransactionItem) => (
-                <TouchableOpacity
-                  key={req.id}
-                  style={styles.responseCard}
-                  onPress={() => setSelectedPending(req)}
-                  activeOpacity={0.8}
-                >
-                  <View style={[styles.avatar, { backgroundColor: req.color }]}>
-                    <Text style={styles.avatarText}>{req.initials}</Text>
+              <Text style={styles.sectionTitle}>Group Invites ({groupInvites.length})</Text>
+              {groupInvites.map((inv: GroupInviteItem) => (
+                <View key={inv.groupId} style={styles.friendRequestCard}>
+                  <View style={[styles.avatar, { backgroundColor: inv.creatorColor }]}>
+                    <Text style={styles.avatarText}>{inv.creatorInitials}</Text>
                   </View>
                   <View style={styles.responseDetails}>
                     <Text style={styles.responseMainText}>
-                      <Text style={styles.boldText}>{req.name} </Text>
-                      {req.isPositive ? 'owes you' : 'says you owe them'}
+                      <Text style={styles.boldText}>{inv.creatorName}</Text> invited you to{' '}
+                      <Text style={styles.boldText}>{inv.groupName}</Text>
                     </Text>
-                    <Text
-                      style={[
-                        styles.responseAmount,
-                        { color: req.isPositive ? '#28a745' : '#dc3545' },
-                      ]}
-                    >
-                      ${req.rawAmount.toFixed(2)}
+                    <Text style={styles.responseNote}>
+                      Accept to share group balances & simplify e-transfers
                     </Text>
-                    <Text style={styles.responseNote}>"{req.note}"</Text>
                   </View>
                   <View style={styles.responseActions}>
                     <TouchableOpacity
                       style={styles.rejectBtn}
-                      onPress={() => onDeclinePending && onDeclinePending(req.id)}
+                      onPress={() =>
+                        onDeclineGroupInvite && onDeclineGroupInvite(inv.groupId)
+                      }
                     >
                       <Ionicons name="close" size={20} color="#dc3545" />
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={styles.acceptBtn}
-                      onPress={() => onAcceptPending && onAcceptPending(req.id)}
+                      onPress={() =>
+                        onAcceptGroupInvite &&
+                        onAcceptGroupInvite(inv.groupId, inv.groupName)
+                      }
                     >
                       <Ionicons name="checkmark" size={20} color="#28a745" />
                     </TouchableOpacity>
                   </View>
-                </TouchableOpacity>
+                </View>
               ))}
+            </>
+          )}
+
+          {pendingRequests.length > 0 && (
+            <>
+              <Text style={styles.sectionTitle}>
+                Pending Transactions ({pendingRequests.length})
+              </Text>
+              {pendingRequests.map((req: TransactionItem) => {
+                const isCreatedByMe = Boolean(req.createdBy && req.createdBy === user?.id);
+                return (
+                  <TouchableOpacity
+                    key={req.id}
+                    style={styles.responseCard}
+                    onPress={() => setSelectedPending(req)}
+                    activeOpacity={0.8}
+                  >
+                    <View style={[styles.avatar, { backgroundColor: req.color }]}>
+                      <Text style={styles.avatarText}>{req.initials}</Text>
+                    </View>
+                    <View style={styles.responseDetails}>
+                      <Text style={styles.responseMainText}>
+                        <Text style={styles.boldText}>{req.name} </Text>
+                        {req.isSettlement
+                          ? isCreatedByMe
+                            ? '· payment sent'
+                            : 'marked paid'
+                          : req.isPositive
+                          ? 'owes you'
+                          : 'says you owe them'}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.responseAmount,
+                          { color: req.isPositive ? '#28a745' : '#dc3545' },
+                        ]}
+                      >
+                        ${req.rawAmount.toFixed(2)}
+                      </Text>
+                      <Text style={styles.responseNote}>
+                        "{req.note}"{isCreatedByMe ? ' · Waiting for them' : ''}
+                      </Text>
+                    </View>
+                    <View style={styles.responseActions}>
+                      <TouchableOpacity
+                        style={styles.rejectBtn}
+                        onPress={() => onDeclinePending && onDeclinePending(req.id)}
+                      >
+                        <Ionicons name="close" size={20} color="#dc3545" />
+                      </TouchableOpacity>
+                      {!isCreatedByMe && (
+                        <TouchableOpacity
+                          style={styles.acceptBtn}
+                          onPress={() => onAcceptPending && onAcceptPending(req.id)}
+                        >
+                          <Ionicons name="checkmark" size={20} color="#28a745" />
+                        </TouchableOpacity>
+                      )}
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
             </>
           )}
 
@@ -295,7 +357,9 @@ export default function HomeScreen({
                     {tx.dbStatus === 'group_settled'
                       ? 'Settled via group'
                       : tx.dbStatus === 'pending'
-                      ? 'Pending'
+                      ? tx.isSettlement
+                        ? 'Settlement pending'
+                        : 'Pending'
                       : tx.isSettlement
                       ? 'Settled'
                       : 'Confirmed'}
@@ -320,6 +384,7 @@ export default function HomeScreen({
 
       <PendingRequestModal
         selectedPending={selectedPending}
+        currentUserId={user?.id || ''}
         onClose={() => setSelectedPending(null)}
         onAccept={(id) => onAcceptPending && onAcceptPending(id)}
         onDecline={(id) => onDeclinePending && onDeclinePending(id)}
